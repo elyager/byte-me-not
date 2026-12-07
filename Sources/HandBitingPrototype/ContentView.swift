@@ -1,0 +1,175 @@
+import SwiftUI
+
+struct ContentView: View {
+    @ObservedObject var cameraService: CameraService
+
+    var body: some View {
+        VStack(spacing: 16) {
+            CameraPreviewView(
+                session: cameraService.session,
+                result: cameraService.detectionResult,
+                isPreviewMirrored: cameraService.isPreviewMirrored
+            )
+            .frame(minWidth: 960, minHeight: 640)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .topLeading) {
+                debugPanel
+                    .padding(16)
+            }
+
+            HStack {
+                Button("Start") {
+                    cameraService.start()
+                }
+                Button("Stop") {
+                    cameraService.stop()
+                }
+                Spacer()
+            }
+        }
+        .padding()
+        .onAppear {
+            cameraService.start()
+        }
+    }
+
+    private var debugPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Milestone 2 Prototype")
+                .font(.headline)
+
+            Group {
+                Text("Status: \(cameraService.statusText)")
+                Text("Phase: \(cameraService.monitoringSnapshot.phase.rawValue)")
+                Text("Time left: \(formatSeconds(cameraService.monitoringSnapshot.secondsRemaining))")
+                Text("Cycle: \(cameraService.monitoringSnapshot.cycleIndex)")
+                Text("Alerting: \(cameraService.isAlerting ? "Yes" : "No")")
+                Text("Vision orientation: leftMirrored")
+                Text("Preview mirrored: \(cameraService.isPreviewMirrored ? "Yes" : "No")")
+                Text("Face visible: \(cameraService.detectionResult.faceBoundingBox == nil ? "No" : "Yes")")
+                Text("Mouth points: \(cameraService.detectionResult.mouthPoints.count)")
+                Text("Hand points: \(cameraService.detectionResult.handPoints.count)")
+                Text(String(format: "Nearest hand distance: %.3f", cameraService.detectionResult.nearestHandDistance ?? -1))
+                Text(String(format: "Raw proximity score: %.2f", cameraService.detectionResult.handNearMouthScore))
+                Text(String(format: "Smoothed score: %.2f", cameraService.behaviorSnapshot.smoothedScore))
+                Text("State: \(cameraService.behaviorSnapshot.state.label)")
+                Text("Near frames: \(cameraService.behaviorSnapshot.framesNearMouth)")
+                Text("Clear frames: \(cameraService.behaviorSnapshot.framesClear)")
+            }
+
+            Divider()
+
+            Group {
+                tuningRow(
+                    title: "Near threshold",
+                    value: cameraService.behaviorTuning.nearThreshold,
+                    range: 0.3...0.9,
+                    step: 0.01,
+                    format: "%.2f"
+                ) { cameraService.behaviorTuning.nearThreshold = $0 }
+
+                tuningRow(
+                    title: "Contact threshold",
+                    value: cameraService.behaviorTuning.contactThreshold,
+                    range: 0.4...1.0,
+                    step: 0.01,
+                    format: "%.2f"
+                ) { cameraService.behaviorTuning.contactThreshold = $0 }
+
+                tuningRow(
+                    title: "Clear threshold",
+                    value: cameraService.behaviorTuning.clearThreshold,
+                    range: 0.1...0.7,
+                    step: 0.01,
+                    format: "%.2f"
+                ) { cameraService.behaviorTuning.clearThreshold = $0 }
+
+                tuningRow(
+                    title: "Smoothing",
+                    value: cameraService.behaviorTuning.alpha,
+                    range: 0.1...0.8,
+                    step: 0.01,
+                    format: "%.2f"
+                ) { cameraService.behaviorTuning.alpha = $0 }
+
+                tuningIntRow(
+                    title: "Near frames",
+                    value: cameraService.behaviorTuning.nearFramesRequired,
+                    range: 1...12
+                ) { cameraService.behaviorTuning.nearFramesRequired = $0 }
+
+                tuningIntRow(
+                    title: "Contact frames",
+                    value: cameraService.behaviorTuning.contactFramesRequired,
+                    range: 2...20
+                ) { cameraService.behaviorTuning.contactFramesRequired = $0 }
+
+                tuningIntRow(
+                    title: "Clear frames",
+                    value: cameraService.behaviorTuning.clearFramesRequired,
+                    range: 1...12
+                ) { cameraService.behaviorTuning.clearFramesRequired = $0 }
+            }
+
+            HStack {
+                Button("Apply tuning") {
+                    cameraService.applyBehaviorTuning()
+                }
+                Toggle("Preview mirrored", isOn: Binding(
+                    get: { cameraService.isPreviewMirrored },
+                    set: { cameraService.setPreviewMirrored($0) }
+                ))
+            }
+        }
+        .font(.system(.body, design: .monospaced))
+        .padding(12)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func tuningRow(
+        title: String,
+        value: Double,
+        range: ClosedRange<Double>,
+        step: Double,
+        format: String,
+        onChange: @escaping (Double) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(title): \(String(format: format, value))")
+            Slider(
+                value: Binding(
+                    get: { value },
+                    set: { onChange($0) }
+                ),
+                in: range,
+                step: step
+            )
+        }
+    }
+
+    private func tuningIntRow(
+        title: String,
+        value: Int,
+        range: ClosedRange<Int>,
+        onChange: @escaping (Int) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(title): \(value)")
+            Slider(
+                value: Binding(
+                    get: { Double(value) },
+                    set: { onChange(Int($0.rounded())) }
+                ),
+                in: Double(range.lowerBound)...Double(range.upperBound),
+                step: 1
+            )
+        }
+    }
+
+    private func formatSeconds(_ totalSeconds: Int) -> String {
+        let minutes = totalSeconds / 60
+        let seconds = totalSeconds % 60
+        return String(format: "%02d:%02d", minutes, seconds)
+    }
+}
