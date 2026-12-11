@@ -101,57 +101,62 @@ final class PreviewContainerView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        let transform = makeOverlayTransform()
-
         let facePath = NSBezierPath()
         if let face = result.faceBoundingBox {
-            facePath.appendRect(rectForNormalizedRect(face, transform: transform))
+            facePath.appendRect(rectForNormalizedRect(face))
         }
         faceLayer.path = facePath.cgPath
 
-        mouthLayer.path = pointsPath(for: result.mouthPoints, radius: 4, transform: transform).cgPath
-        handLayer.path = pointsPath(for: result.handPoints, radius: 5, transform: transform).cgPath
+        mouthLayer.path = pointsPath(for: result.mouthPoints, radius: 4).cgPath
+        handLayer.path = pointsPath(for: result.handPoints, radius: 5).cgPath
 
-        mouthCenterLayer.path = singlePointPath(for: result.mouthCenter, radius: 10, transform: transform).cgPath
-        nearestHandLayer.path = singlePointPath(for: result.nearestHandPoint, radius: 12, transform: transform).cgPath
-        connectorLayer.path = connectorPath(mouthCenter: result.mouthCenter, handPoint: result.nearestHandPoint, transform: transform).cgPath
-        mouthZoneLayer.path = mouthZonePath(center: result.mouthCenter, radius: 0.12, transform: transform).cgPath
+        mouthCenterLayer.path = singlePointPath(for: result.mouthCenter, radius: 10).cgPath
+        nearestHandLayer.path = singlePointPath(for: result.nearestHandPoint, radius: 12).cgPath
+        connectorLayer.path = connectorPath(mouthCenter: result.mouthCenter, handPoint: result.nearestHandPoint).cgPath
+        mouthZoneLayer.path = mouthZonePath(center: result.mouthCenter, radius: 0.12).cgPath
 
         CATransaction.commit()
     }
 
-    private func pointsPath(for points: [CGPoint], radius: CGFloat, transform: OverlayTransform) -> NSBezierPath {
+    /// Converts a Vision normalized point (bottom-left origin, unmirrored capture space)
+    /// directly into the preview layer's coordinate space (handling aspect-fill crop and mirroring).
+    private func project(_ visionPoint: CGPoint) -> CGPoint {
+        let devicePoint = CGPoint(x: visionPoint.x, y: visionPoint.y)
+        return previewLayer.layerPointConverted(fromCaptureDevicePoint: devicePoint)
+    }
+
+    private func pointsPath(for points: [CGPoint], radius: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
         for point in points {
-            let converted = transform.project(point)
+            let converted = project(point)
             let rect = CGRect(x: converted.x - radius / 2, y: converted.y - radius / 2, width: radius, height: radius)
             path.appendOval(in: rect)
         }
         return path
     }
 
-    private func singlePointPath(for point: CGPoint?, radius: CGFloat, transform: OverlayTransform) -> NSBezierPath {
+    private func singlePointPath(for point: CGPoint?, radius: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
         guard let point else { return path }
-        let converted = transform.project(point)
+        let converted = project(point)
         let rect = CGRect(x: converted.x - radius / 2, y: converted.y - radius / 2, width: radius, height: radius)
         path.appendOval(in: rect)
         return path
     }
 
-    private func connectorPath(mouthCenter: CGPoint?, handPoint: CGPoint?, transform: OverlayTransform) -> NSBezierPath {
+    private func connectorPath(mouthCenter: CGPoint?, handPoint: CGPoint?) -> NSBezierPath {
         let path = NSBezierPath()
         guard let mouthCenter, let handPoint else { return path }
-        path.move(to: transform.project(mouthCenter))
-        path.line(to: transform.project(handPoint))
+        path.move(to: project(mouthCenter))
+        path.line(to: project(handPoint))
         return path
     }
 
-    private func mouthZonePath(center: CGPoint?, radius: CGFloat, transform: OverlayTransform) -> NSBezierPath {
+    private func mouthZonePath(center: CGPoint?, radius: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
         guard let center else { return path }
-        let projectedCenter = transform.project(center)
-        let edge = transform.project(CGPoint(x: min(center.x + radius, 1), y: center.y))
+        let projectedCenter = project(center)
+        let edge = project(CGPoint(x: min(center.x + radius, 1), y: center.y))
         let projectedRadius = abs(edge.x - projectedCenter.x)
         let rect = CGRect(
             x: projectedCenter.x - projectedRadius,
@@ -163,13 +168,13 @@ final class PreviewContainerView: NSView {
         return path
     }
 
-    private func rectForNormalizedRect(_ rect: CGRect, transform: OverlayTransform) -> CGRect {
+    private func rectForNormalizedRect(_ rect: CGRect) -> CGRect {
         let corners = [
             CGPoint(x: rect.minX, y: rect.minY),
             CGPoint(x: rect.maxX, y: rect.minY),
             CGPoint(x: rect.minX, y: rect.maxY),
             CGPoint(x: rect.maxX, y: rect.maxY)
-        ].map(transform.project(_:))
+        ].map(project(_:))
 
         let minX = corners.map(\.x).min() ?? 0
         let maxX = corners.map(\.x).max() ?? 0
@@ -177,54 +182,6 @@ final class PreviewContainerView: NSView {
         let maxY = corners.map(\.y).max() ?? 0
 
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-
-    private func makeOverlayTransform() -> OverlayTransform {
-        let imageSize = CGSize(width: 480, height: 640)
-        return OverlayTransform(
-            imageSize: imageSize,
-            viewSize: bounds.size,
-            mirrored: isActuallyMirrored
-        )
-    }
-
-    private var isActuallyMirrored: Bool {
-        previewLayer.connection?.isVideoMirrored ?? false
-    }
-}
-
-private struct OverlayTransform {
-    let imageSize: CGSize
-    let viewSize: CGSize
-    let mirrored: Bool
-
-    func project(_ point: CGPoint) -> CGPoint {
-        let normalizedX = mirrored ? (1 - point.x) : point.x
-        let normalizedY = 1 - point.y
-
-        let imageAspect = imageSize.width / imageSize.height
-        let viewAspect = viewSize.width / viewSize.height
-
-        let scale: CGFloat
-        let displayedSize: CGSize
-
-        if viewAspect > imageAspect {
-            scale = viewSize.width / imageSize.width
-            displayedSize = CGSize(width: viewSize.width, height: imageSize.height * scale)
-        } else {
-            scale = viewSize.height / imageSize.height
-            displayedSize = CGSize(width: imageSize.width * scale, height: viewSize.height)
-        }
-
-        let origin = CGPoint(
-            x: (viewSize.width - displayedSize.width) / 2,
-            y: (viewSize.height - displayedSize.height) / 2
-        )
-
-        return CGPoint(
-            x: origin.x + normalizedX * displayedSize.width,
-            y: origin.y + normalizedY * displayedSize.height
-        )
     }
 }
 

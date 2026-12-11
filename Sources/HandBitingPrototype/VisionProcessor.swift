@@ -52,7 +52,7 @@ final class VisionProcessor {
             let nearestDistance = nearestHand.flatMap { hand in
                 mouthCenter.map { mouth in hypot(hand.x - mouth.x, hand.y - mouth.y) }
             }
-            let score = proximityScore(nearestDistance: nearestDistance)
+            let score = proximityScore(nearestDistance: nearestDistance, faceBoundingBox: face.boundingBox)
 
             return DetectionResult(
                 faceBoundingBox: face.boundingBox,
@@ -95,10 +95,13 @@ final class VisionProcessor {
     }
 
     private func extractHandPoints(from observations: [VNHumanHandPoseObservation]) -> [CGPoint] {
-        let joints: [VNHumanHandPoseObservation.JointName] = [
+        let fingerJoints: [VNHumanHandPoseObservation.JointName] = [
             .thumbTip, .indexTip, .middleTip, .ringTip, .littleTip,
             .thumbIP, .indexDIP, .middleDIP, .ringDIP, .littleDIP,
-            .wrist
+            .thumbMP, .indexPIP, .middlePIP, .ringPIP, .littlePIP
+        ]
+        let palmJoints: [VNHumanHandPoseObservation.JointName] = [
+            .thumbCMC, .indexMCP, .middleMCP, .ringMCP, .littleMCP, .wrist
         ]
 
         var points: [CGPoint] = []
@@ -107,11 +110,28 @@ final class VisionProcessor {
                 continue
             }
 
-            for joint in joints {
+            for joint in fingerJoints {
                 guard let point = recognizedPoints[joint], point.confidence > 0.25 else {
                     continue
                 }
                 points.append(CGPoint(x: point.location.x, y: point.location.y))
+            }
+
+            // Include palm/knuckle/wrist joints and their midpoint so biting poses where
+            // the back of the hand or wrist covers the mouth (while fingers curl aside)
+            // are still detected accurately within the tight mouth radius.
+            var palmPoints: [CGPoint] = []
+            for joint in palmJoints {
+                guard let point = recognizedPoints[joint], point.confidence > 0.25 else {
+                    continue
+                }
+                let cgPoint = CGPoint(x: point.location.x, y: point.location.y)
+                points.append(cgPoint)
+                palmPoints.append(cgPoint)
+            }
+
+            if palmPoints.count >= 2, let palmCenter = center(of: palmPoints) {
+                points.append(palmCenter)
             }
         }
         return points
@@ -132,9 +152,11 @@ final class VisionProcessor {
         }
     }
 
-    private func proximityScore(nearestDistance: CGFloat?) -> Double {
+    private func proximityScore(nearestDistance: CGFloat?, faceBoundingBox: CGRect) -> Double {
         guard let nearestDistance else { return 0 }
-        let clamped = max(0, min(1, 1 - (nearestDistance / 0.25)))
+        let faceScale = max(faceBoundingBox.width, faceBoundingBox.height)
+        let referenceRadius = max(0.10, faceScale * 0.45)
+        let clamped = max(0, min(1, 1 - (nearestDistance / referenceRadius)))
         return Double(clamped)
     }
 }

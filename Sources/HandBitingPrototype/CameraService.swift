@@ -15,7 +15,7 @@ final class CameraService: NSObject, ObservableObject {
     @Published private(set) var systemContext: SystemContextSnapshot = .initial
     @Published private(set) var currentTargetFPS: Double = CameraService.idleProcessingFPS
     @Published var behaviorTuning: BehaviorTuning = .default
-    let visionOrientation: CGImagePropertyOrientation = .leftMirrored
+    let visionOrientation: CGImagePropertyOrientation = .up
     @Published var isPreviewMirrored: Bool = true
 
     nonisolated static let idleProcessingFPS: Double = 1.5
@@ -145,15 +145,6 @@ final class CameraService: NSObject, ObservableObject {
 
     func setPreviewMirrored(_ mirrored: Bool) {
         isPreviewMirrored = mirrored
-        sessionQueue.async { [weak self] in
-            guard let self else { return }
-            self.videoOutput?.connection(with: .video).map {
-                if $0.isVideoMirroringSupported {
-                    $0.automaticallyAdjustsVideoMirroring = false
-                    $0.isVideoMirrored = mirrored
-                }
-            }
-        }
     }
 
     private func resetDetectionState() {
@@ -312,7 +303,7 @@ final class CameraService: NSObject, ObservableObject {
             connection.isEnabled = true
             if connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
-                connection.isVideoMirrored = mirrored
+                connection.isVideoMirrored = false
             }
         }
 
@@ -328,7 +319,7 @@ final class CameraService: NSObject, ObservableObject {
         updateAlertState(for: snapshot)
 
         // Adaptive FPS: idle at 1.5 FPS, escalate to 7 FPS when hand approaches mouth or alert is active.
-        let shouldEscalate = snapshot.state != .idle || result.handNearMouthScore >= 0.30
+        let shouldEscalate = snapshot.state != .idle || result.handNearMouthScore >= 0.20
         let desiredFPS = shouldEscalate ? Self.activeProcessingFPS : Self.idleProcessingFPS
         if currentTargetFPS != desiredFPS {
             setProcessingFPS(desiredFPS)

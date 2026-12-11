@@ -42,6 +42,18 @@ struct ContentView: View {
     }
 
     private var debugPanel: some View {
+        ViewThatFits(in: .vertical) {
+            debugPanelContent
+            ScrollView {
+                debugPanelContent
+            }
+        }
+        .frame(maxWidth: 420, alignment: .topLeading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var debugPanelContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Milestone 2 Prototype")
                 .font(.headline)
@@ -68,6 +80,7 @@ struct ContentView: View {
                 Text(String(format: "Smoothed score: %.2f", cameraService.behaviorSnapshot.smoothedScore))
                 Text("State: \(cameraService.behaviorSnapshot.state.label)")
                 Text("Near frames: \(cameraService.behaviorSnapshot.framesNearMouth)")
+                Text("Contact frames: \(cameraService.behaviorSnapshot.framesInContact)")
                 Text("Clear frames: \(cameraService.behaviorSnapshot.framesClear)")
             }
 
@@ -115,7 +128,7 @@ struct ContentView: View {
                 tuningIntRow(
                     title: "Contact frames",
                     value: cameraService.behaviorTuning.contactFramesRequired,
-                    range: 2...20
+                    range: 2...40
                 ) { cameraService.behaviorTuning.contactFramesRequired = $0 }
 
                 tuningIntRow(
@@ -137,8 +150,7 @@ struct ContentView: View {
         }
         .font(.system(.body, design: .monospaced))
         .padding(12)
-        .frame(maxWidth: 420, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func tuningRow(

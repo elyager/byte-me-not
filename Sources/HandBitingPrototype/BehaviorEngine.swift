@@ -11,6 +11,7 @@ struct BehaviorSnapshot: Sendable {
     var state: BehaviorState
     var smoothedScore: Double
     var framesNearMouth: Int
+    var framesInContact: Int
     var framesClear: Int
     var lastTransitionTimestamp: CFTimeInterval
 
@@ -18,18 +19,19 @@ struct BehaviorSnapshot: Sendable {
         state: .idle,
         smoothedScore: 0,
         framesNearMouth: 0,
+        framesInContact: 0,
         framesClear: 0,
         lastTransitionTimestamp: 0
     )
 }
 
 struct BehaviorTuning: Sendable {
-    var nearThreshold: Double = 0.52
-    var contactThreshold: Double = 0.80
-    var clearThreshold: Double = 0.34
+    var nearThreshold: Double = 0.45
+    var contactThreshold: Double = 0.62
+    var clearThreshold: Double = 0.30
     var alpha: Double = 0.35
-    var nearFramesRequired: Int = 5
-    var contactFramesRequired: Int = 9
+    var nearFramesRequired: Int = 4
+    var contactFramesRequired: Int = 18
     var clearFramesRequired: Int = 5
 
     static let `default` = BehaviorTuning()
@@ -60,6 +62,14 @@ final class BehaviorEngine {
             next.framesNearMouth = 0
         }
 
+        if smoothed >= tuning.contactThreshold {
+            next.framesInContact += 1
+        } else if smoothed <= tuning.clearThreshold {
+            next.framesInContact = 0
+        } else {
+            next.framesInContact = max(0, next.framesInContact - 1)
+        }
+
         switch snapshot.state {
         case .idle:
             if next.framesNearMouth >= tuning.nearFramesRequired {
@@ -67,7 +77,7 @@ final class BehaviorEngine {
                 next.lastTransitionTimestamp = result.timestamp
             }
         case .nearMouth:
-            if smoothed >= tuning.contactThreshold && next.framesNearMouth >= tuning.contactFramesRequired {
+            if next.framesInContact >= tuning.contactFramesRequired {
                 next.state = .likelyContact
                 next.lastTransitionTimestamp = result.timestamp
             } else if next.framesClear >= tuning.clearFramesRequired {
@@ -93,7 +103,7 @@ final class BehaviorEngine {
         }
 
         let proximity = result.handNearMouthScore
-        let densityBoost = min(1.0, Double(result.handPoints.count) / 8.0)
-        return (proximity * 0.85) + (densityBoost * 0.15)
+        let densityFactor = 0.90 + (0.10 * min(1.0, Double(result.handPoints.count) / 6.0))
+        return min(1.0, proximity * densityFactor)
     }
 }
