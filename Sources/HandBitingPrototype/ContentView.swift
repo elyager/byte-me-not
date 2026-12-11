@@ -36,6 +36,9 @@ struct ContentView: View {
         .onAppear {
             cameraService.start()
         }
+        .onDisappear {
+            cameraService.stop()
+        }
     }
 
     private var debugPanel: some View {

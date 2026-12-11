@@ -1,3 +1,4 @@
+import AppKit
 @preconcurrency import AVFoundation
 import Combine
 import Foundation
@@ -89,6 +90,7 @@ final class CameraService: NSObject, ObservableObject {
         }
 
         registerSessionInterruptionObservers()
+        registerAppTerminationObserver()
     }
 
     func start() {
@@ -114,6 +116,19 @@ final class CameraService: NSObject, ObservableObject {
         monitoringSnapshot = .suspended
         statusText = "Stopped"
         sessionQueue.async { [session] in
+            if session.isRunning {
+                session.stopRunning()
+            }
+        }
+    }
+
+    func stopSynchronously() {
+        monitoringScheduler.stop()
+        contextMonitor.stop()
+        resetDetectionState()
+        monitoringSnapshot = .suspended
+        statusText = "Stopped"
+        sessionQueue.sync { [session] in
             if session.isRunning {
                 session.stopRunning()
             }
@@ -154,6 +169,20 @@ final class CameraService: NSObject, ObservableObject {
         currentTargetFPS = fps
         let interval = 1.0 / max(0.5, fps)
         frameThrottleLock.withLock { $0.targetInterval = interval }
+    }
+
+    private func registerAppTerminationObserver() {
+        sessionObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.stopSynchronously()
+                }
+            }
+        )
     }
 
     private func registerSessionInterruptionObservers() {
