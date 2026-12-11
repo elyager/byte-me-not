@@ -11,7 +11,8 @@ struct ContentView: View {
             CameraPreviewView(
                 session: cameraService.session,
                 result: cameraService.detectionResult,
-                isPreviewMirrored: cameraService.isPreviewMirrored
+                isPreviewMirrored: cameraService.isPreviewMirrored,
+                isTooClose: cameraService.behaviorSnapshot.isTooClose
             )
             .frame(minWidth: 960, minHeight: 640)
             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -75,6 +76,8 @@ struct ContentView: View {
                 Text("Alerting: \(cameraService.isAlerting ? "Yes" : "No")")
                 Text("Bites today: \(biteLogStore.todayCount) (total: \(biteLogStore.entries.count))")
                 Text("Face visible: \(cameraService.detectionResult.faceBoundingBox == nil ? "No" : "Yes")")
+                Text(String(format: "Face scale: %.2f (smoothed: %.2f)", cameraService.detectionResult.faceScale, cameraService.behaviorSnapshot.smoothedFaceScale))
+                Text("Too close: \(cameraService.behaviorSnapshot.isTooClose ? "Yes" : "No") (frames: \(cameraService.behaviorSnapshot.framesTooClose))")
                 Text("Mouth points: \(cameraService.detectionResult.mouthPoints.count)")
                 Text("Hand points: \(cameraService.detectionResult.handPoints.count)")
                 Text(String(format: "Nearest hand distance: %.3f", cameraService.detectionResult.nearestHandDistance ?? -1))
@@ -138,6 +141,35 @@ struct ContentView: View {
                     value: cameraService.behaviorTuning.clearFramesRequired,
                     range: 1...12
                 ) { cameraService.behaviorTuning.clearFramesRequired = $0 }
+
+                Divider()
+
+                Toggle("Too close alarm", isOn: Binding(
+                    get: { cameraService.behaviorTuning.tooCloseEnabled },
+                    set: { cameraService.behaviorTuning.tooCloseEnabled = $0 }
+                ))
+
+                tuningRow(
+                    title: "Too close threshold",
+                    value: cameraService.behaviorTuning.tooCloseThreshold,
+                    range: 0.30...0.80,
+                    step: 0.01,
+                    format: "%.2f"
+                ) { cameraService.behaviorTuning.tooCloseThreshold = $0 }
+
+                tuningRow(
+                    title: "Too close clear",
+                    value: cameraService.behaviorTuning.tooCloseClearThreshold,
+                    range: 0.25...0.75,
+                    step: 0.01,
+                    format: "%.2f"
+                ) { cameraService.behaviorTuning.tooCloseClearThreshold = $0 }
+
+                tuningIntRow(
+                    title: "Too close frames",
+                    value: cameraService.behaviorTuning.tooCloseFramesRequired,
+                    range: 2...30
+                ) { cameraService.behaviorTuning.tooCloseFramesRequired = $0 }
             }
 
             HStack {

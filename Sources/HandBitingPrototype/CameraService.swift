@@ -21,6 +21,7 @@ final class CameraService: NSObject, ObservableObject {
 
     nonisolated static let idleProcessingFPS: Double = 1.5
     nonisolated static let activeProcessingFPS: Double = 7.0
+    private nonisolated static let desiredHardwareCaptureFPS: Double = 10.0
 
     nonisolated(unsafe) let session = AVCaptureSession()
 
@@ -43,6 +44,7 @@ final class CameraService: NSObject, ObservableObject {
     }
 
     private nonisolated(unsafe) var isConfigured = false
+    private nonisolated(unsafe) var captureDevice: AVCaptureDevice?
     private nonisolated(unsafe) weak var videoOutput: AVCaptureVideoDataOutput?
     private var sessionObservers: [NSObjectProtocol] = []
 
@@ -219,6 +221,9 @@ final class CameraService: NSObject, ObservableObject {
             }
             if self.isConfigured, !self.session.isRunning {
                 self.session.startRunning()
+                if let device = self.captureDevice {
+                    self.applyHardwareFrameRateCap(to: device)
+                }
             }
             let configured = self.isConfigured
             Task { @MainActor [weak self] in
@@ -231,22 +236,26 @@ final class CameraService: NSObject, ObservableObject {
     }
 
     private func updateAlertState(for snapshot: BehaviorSnapshot) {
-        switch snapshot.state {
-        case .likelyContact:
-            if !isAlerting {
+        if snapshot.state == .likelyContact {
+            if biteLogStore.activeEntryID == nil {
                 biteLogStore.recordBiteStarted(score: snapshot.smoothedScore)
             } else {
                 biteLogStore.updateActiveBite(score: snapshot.smoothedScore)
             }
-            startAlerting()
-        case .idle, .nearMouth:
+        } else {
+            biteLogStore.recordBiteEnded()
+        }
+
+        if let reason = snapshot.activeAlertReason {
+            startAlerting(reason: reason)
+        } else {
             stopAlerting()
         }
     }
 
-    private func startAlerting() {
+    private func startAlerting(reason: AlertReason) {
         soundAlertManager.startAlerting()
-        alertOverlayManager.show()
+        alertOverlayManager.show(reason: reason)
         isAlerting = soundAlertManager.isAlerting
     }
 
@@ -269,30 +278,18 @@ final class CameraService: NSObject, ObservableObject {
         session.beginConfiguration()
         session.sessionPreset = .vga640x480
 
-        defer {
-            session.commitConfiguration()
-        }
-
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) ??
                 AVCaptureDevice.default(for: .video) else {
+            session.commitConfiguration()
             return
-        }
-
-        do {
-            try device.lockForConfiguration()
-            if device.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= 10 && $0.maxFrameRate >= 10 }) {
-                device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 10)
-                device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 10)
-            }
-            device.unlockForConfiguration()
-        } catch {
-            // continue with defaults
         }
 
         guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
+            session.commitConfiguration()
             return
         }
         session.addInput(input)
+        captureDevice = device
 
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
@@ -302,6 +299,7 @@ final class CameraService: NSObject, ObservableObject {
         output.setSampleBufferDelegate(self, queue: visionQueue)
 
         guard session.canAddOutput(output) else {
+            session.commitConfiguration()
             return
         }
         session.addOutput(output)
@@ -315,7 +313,46 @@ final class CameraService: NSObject, ObservableObject {
             }
         }
 
+        session.commitConfiguration()
+        applyHardwareFrameRateCap(to: device)
         isConfigured = true
+    }
+
+    private nonisolated func applyHardwareFrameRateCap(to device: AVCaptureDevice) {
+        let ranges = device.activeFormat.videoSupportedFrameRateRanges
+        guard !ranges.isEmpty else { return }
+
+        let targetFPS = Self.desiredHardwareCaptureFPS
+        let targetDuration: CMTime
+        if ranges.contains(where: { $0.minFrameRate <= targetFPS && $0.maxFrameRate >= targetFPS }) {
+            targetDuration = CMTime(value: 1, timescale: CMTimeScale(targetFPS))
+        } else if let lowestAboveTarget = ranges
+            .filter({ $0.minFrameRate > targetFPS })
+            .min(by: { $0.minFrameRate < $1.minFrameRate }) {
+            // Clamp to the camera's lowest supported rate (e.g., 15 FPS on FaceTime HD)
+            // instead of falling back to 30 FPS.
+            targetDuration = lowestAboveTarget.maxFrameDuration
+        } else if let highestBelowTarget = ranges.max(by: { $0.maxFrameRate < $1.maxFrameRate }) {
+            targetDuration = highestBelowTarget.minFrameDuration
+        } else {
+            return
+        }
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+
+            let currentMax = device.activeVideoMaxFrameDuration
+            if currentMax.isValid, CMTimeCompare(currentMax, targetDuration) < 0 {
+                device.activeVideoMaxFrameDuration = targetDuration
+                device.activeVideoMinFrameDuration = targetDuration
+            } else {
+                device.activeVideoMinFrameDuration = targetDuration
+                device.activeVideoMaxFrameDuration = targetDuration
+            }
+        } catch {
+            // continue with defaults
+        }
     }
 
     private func handleDetectionResult(_ result: DetectionResult) {
@@ -326,8 +363,13 @@ final class CameraService: NSObject, ObservableObject {
         behaviorSnapshot = snapshot
         updateAlertState(for: snapshot)
 
-        // Adaptive FPS: idle at 1.5 FPS, escalate to 7 FPS when hand approaches mouth or alert is active.
-        let shouldEscalate = snapshot.state != .idle || result.handNearMouthScore >= 0.20
+        // Adaptive FPS: idle at 1.5 FPS, escalate to 7 FPS when hand approaches mouth, face is too close, or alert is active.
+        let isApproachingTooClose = behaviorEngine.tuning.tooCloseEnabled && (
+            snapshot.isTooClose ||
+            snapshot.smoothedFaceScale >= behaviorEngine.tuning.tooCloseClearThreshold ||
+            result.faceScale >= behaviorEngine.tuning.tooCloseClearThreshold
+        )
+        let shouldEscalate = snapshot.state != .idle || result.handNearMouthScore >= 0.20 || isApproachingTooClose
         let desiredFPS = shouldEscalate ? Self.activeProcessingFPS : Self.idleProcessingFPS
         if currentTargetFPS != desiredFPS {
             setProcessingFPS(desiredFPS)
@@ -335,7 +377,7 @@ final class CameraService: NSObject, ObservableObject {
 
         monitoringScheduler.reportDetection(
             faceVisible: result.faceBoundingBox != nil,
-            isSuspicious: snapshot.state == .nearMouth || result.handNearMouthScore >= 0.40,
+            isSuspicious: snapshot.state == .nearMouth || result.handNearMouthScore >= 0.40 || isApproachingTooClose,
             isAlerting: isAlerting
         )
     }

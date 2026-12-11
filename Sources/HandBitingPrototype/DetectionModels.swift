@@ -3,6 +3,7 @@ import ImageIO
 
 struct DetectionResult: Sendable {
     var faceBoundingBox: CGRect?
+    var faceScale: Double
     var mouthPoints: [CGPoint]
     var mouthCenter: CGPoint?
     var handPoints: [CGPoint]
@@ -17,6 +18,7 @@ struct DetectionResult: Sendable {
 
     static let empty = DetectionResult(
         faceBoundingBox: nil,
+        faceScale: 0,
         mouthPoints: [],
         mouthCenter: nil,
         handPoints: [],

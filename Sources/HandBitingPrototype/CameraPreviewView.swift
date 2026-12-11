@@ -5,6 +5,7 @@ struct CameraPreviewView: NSViewRepresentable {
     let session: AVCaptureSession
     let result: DetectionResult
     let isPreviewMirrored: Bool
+    let isTooClose: Bool
 
     func makeNSView(context: Context) -> PreviewContainerView {
         let view = PreviewContainerView()
@@ -18,7 +19,7 @@ struct CameraPreviewView: NSViewRepresentable {
             nsView.previewLayer.session = session
         }
         nsView.setPreviewMirrored(isPreviewMirrored)
-        nsView.updateOverlay(with: result)
+        nsView.updateOverlay(with: result, isTooClose: isTooClose)
     }
 
     static func dismantleNSView(_ nsView: PreviewContainerView, coordinator: ()) {
@@ -103,7 +104,7 @@ final class PreviewContainerView: NSView {
         connection.isVideoMirrored = mirrored
     }
 
-    func updateOverlay(with result: DetectionResult) {
+    func updateOverlay(with result: DetectionResult, isTooClose: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
@@ -111,6 +112,8 @@ final class PreviewContainerView: NSView {
         if let face = result.faceBoundingBox {
             facePath.appendRect(rectForNormalizedRect(face))
         }
+        faceLayer.strokeColor = isTooClose ? NSColor.systemRed.cgColor : NSColor.systemGreen.cgColor
+        faceLayer.lineWidth = isTooClose ? 4 : 2
         faceLayer.path = facePath.cgPath
 
         mouthLayer.path = pointsPath(for: result.mouthPoints, radius: 4).cgPath

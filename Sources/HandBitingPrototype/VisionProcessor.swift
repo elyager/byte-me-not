@@ -52,10 +52,12 @@ final class VisionProcessor {
             let nearestDistance = nearestHand.flatMap { hand in
                 mouthCenter.map { mouth in hypot(hand.x - mouth.x, hand.y - mouth.y) }
             }
+            let faceScale = Double(max(face.boundingBox.width, face.boundingBox.height))
             let score = proximityScore(nearestDistance: nearestDistance, faceBoundingBox: face.boundingBox)
 
             return DetectionResult(
                 faceBoundingBox: face.boundingBox,
+                faceScale: faceScale,
                 mouthPoints: mouthPoints,
                 mouthCenter: mouthCenter,
                 handPoints: handPoints,
@@ -70,6 +72,7 @@ final class VisionProcessor {
     private func emptyResult(timestamp: CFTimeInterval) -> DetectionResult {
         DetectionResult(
             faceBoundingBox: nil,
+            faceScale: 0,
             mouthPoints: [],
             mouthCenter: nil,
             handPoints: [],
