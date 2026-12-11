@@ -14,9 +14,15 @@ struct CameraPreviewView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: PreviewContainerView, context: Context) {
-        nsView.previewLayer.session = session
+        if nsView.previewLayer.session !== session {
+            nsView.previewLayer.session = session
+        }
         nsView.setPreviewMirrored(isPreviewMirrored)
         nsView.updateOverlay(with: result)
+    }
+
+    static func dismantleNSView(_ nsView: PreviewContainerView, coordinator: ()) {
+        nsView.previewLayer.session = nil
     }
 }
 

@@ -1,48 +1,114 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var onWillTerminate: (@MainActor () -> Void)?
+    let cameraService = CameraService()
+    let updaterController = UpdaterController()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        cameraService.start()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            onWillTerminate?()
-        }
+        cameraService.stopSynchronously()
     }
 }
 
 @main
 struct HandBitingPrototypeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var cameraService = CameraService()
-    @StateObject private var updaterController = UpdaterController()
 
     var body: some Scene {
-        WindowGroup {
-            ContentView(
-                cameraService: cameraService,
-                updaterController: updaterController
+        MenuBarExtra {
+            MenuBarMenuView(
+                cameraService: appDelegate.cameraService,
+                updaterController: appDelegate.updaterController
             )
-            .onAppear {
-                let service = cameraService
-                appDelegate.onWillTerminate = { [weak service] in
-                    service?.stopSynchronously()
-                }
-            }
+        } label: {
+            MenuBarLabelView(cameraService: appDelegate.cameraService)
+        }
+
+        Window("Byte Me Not", id: "main") {
+            ContentView(
+                cameraService: appDelegate.cameraService,
+                updaterController: appDelegate.updaterController
+            )
         }
         .windowResizability(.contentSize)
         .defaultSize(width: 1000, height: 760)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
-                    updaterController.checkForUpdates()
+                    appDelegate.updaterController.checkForUpdates()
                 }
-                .disabled(!updaterController.canCheckForUpdates)
+                .disabled(!appDelegate.updaterController.canCheckForUpdates)
             }
         }
+    }
+}
+
+private struct MenuBarLabelView: View {
+    @ObservedObject var cameraService: CameraService
+
+    var body: some View {
+        Image(systemName: iconName)
+            .accessibilityLabel("Byte Me Not")
+    }
+
+    private var iconName: String {
+        if cameraService.isAlerting {
+            return "exclamationmark.triangle.fill"
+        }
+        if cameraService.monitoringSnapshot.phase == .suspended {
+            return "hand.raised.slash"
+        }
+        return "hand.raised.fill"
+    }
+}
+
+private struct MenuBarMenuView: View {
+    @ObservedObject var cameraService: CameraService
+    @ObservedObject var updaterController: UpdaterController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text("Status: \(cameraService.statusText)")
+
+        Divider()
+
+        Button("Open Byte Me Not") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+
+        if cameraService.monitoringSnapshot.phase == .suspended {
+            Button("Start Monitoring") {
+                cameraService.start()
+            }
+        } else {
+            Button("Stop Monitoring") {
+                cameraService.stop()
+            }
+        }
+
+        Divider()
+
+        Button("Check for Updates…") {
+            updaterController.checkForUpdates()
+        }
+        .disabled(!updaterController.canCheckForUpdates)
+
+        Divider()
+
+        Button("Quit Byte Me Not") {
+            NSApp.terminate(nil)
+        }
+        .keyboardShortcut("q")
     }
 }

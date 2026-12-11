@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import Sparkle
@@ -33,6 +34,7 @@ final class UpdaterController: ObservableObject {
     }
 
     func checkForUpdates() {
+        NSApp.activate(ignoringOtherApps: true)
         updaterController?.checkForUpdates(nil)
     }
 }

@@ -33,12 +33,6 @@ struct ContentView: View {
             }
         }
         .padding()
-        .onAppear {
-            cameraService.start()
-        }
-        .onDisappear {
-            cameraService.stop()
-        }
     }
 
     private var debugPanel: some View {
