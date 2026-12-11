@@ -17,6 +17,7 @@ final class CameraService: NSObject, ObservableObject {
     @Published var behaviorTuning: BehaviorTuning = .default
     let visionOrientation: CGImagePropertyOrientation = .up
     @Published var isPreviewMirrored: Bool = true
+    let biteLogStore: BiteLogStore
 
     nonisolated static let idleProcessingFPS: Double = 1.5
     nonisolated static let activeProcessingFPS: Double = 7.0
@@ -45,7 +46,8 @@ final class CameraService: NSObject, ObservableObject {
     private nonisolated(unsafe) weak var videoOutput: AVCaptureVideoDataOutput?
     private var sessionObservers: [NSObjectProtocol] = []
 
-    override init() {
+    init(biteLogStore: BiteLogStore = BiteLogStore()) {
+        self.biteLogStore = biteLogStore
         super.init()
         systemContext = contextMonitor.snapshot
 
@@ -231,6 +233,11 @@ final class CameraService: NSObject, ObservableObject {
     private func updateAlertState(for snapshot: BehaviorSnapshot) {
         switch snapshot.state {
         case .likelyContact:
+            if !isAlerting {
+                biteLogStore.recordBiteStarted(score: snapshot.smoothedScore)
+            } else {
+                biteLogStore.updateActiveBite(score: snapshot.smoothedScore)
+            }
             startAlerting()
         case .idle, .nearMouth:
             stopAlerting()
@@ -244,6 +251,7 @@ final class CameraService: NSObject, ObservableObject {
     }
 
     private func stopAlerting() {
+        biteLogStore.recordBiteEnded()
         soundAlertManager.stopAlerting()
         alertOverlayManager.hide()
         isAlerting = soundAlertManager.isAlerting

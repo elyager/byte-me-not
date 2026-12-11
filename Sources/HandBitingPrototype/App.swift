@@ -3,7 +3,8 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let cameraService = CameraService()
+    let biteLogStore = BiteLogStore()
+    lazy var cameraService = CameraService(biteLogStore: biteLogStore)
     let updaterController = UpdaterController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -28,6 +29,7 @@ struct HandBitingPrototypeApp: App {
         MenuBarExtra {
             MenuBarMenuView(
                 cameraService: appDelegate.cameraService,
+                biteLogStore: appDelegate.biteLogStore,
                 updaterController: appDelegate.updaterController
             )
         } label: {
@@ -37,6 +39,7 @@ struct HandBitingPrototypeApp: App {
         Window("Byte Me Not", id: "main") {
             ContentView(
                 cameraService: appDelegate.cameraService,
+                biteLogStore: appDelegate.biteLogStore,
                 updaterController: appDelegate.updaterController
             )
         }
@@ -50,6 +53,11 @@ struct HandBitingPrototypeApp: App {
                 .disabled(!appDelegate.updaterController.canCheckForUpdates)
             }
         }
+
+        Window("Bite History", id: "history") {
+            BiteHistoryView(store: appDelegate.biteLogStore)
+        }
+        .defaultSize(width: 580, height: 520)
     }
 }
 
@@ -74,16 +82,24 @@ private struct MenuBarLabelView: View {
 
 private struct MenuBarMenuView: View {
     @ObservedObject var cameraService: CameraService
+    let biteLogStore: BiteLogStore
     @ObservedObject var updaterController: UpdaterController
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Text("Status: \(cameraService.statusText)")
+        Text("Today: \(biteLogStore.todayCount) \(biteLogStore.todayCount == 1 ? "event" : "events")")
 
         Divider()
 
         Button("Open Byte Me Not") {
             openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+
+        Button("Bite History…") {
+            biteLogStore.refreshDateBuckets()
+            openWindow(id: "history")
             NSApp.activate(ignoringOtherApps: true)
         }
 

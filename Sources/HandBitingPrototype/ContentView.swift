@@ -2,7 +2,9 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var cameraService: CameraService
+    let biteLogStore: BiteLogStore
     @ObservedObject var updaterController: UpdaterController
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 16) {
@@ -24,6 +26,11 @@ struct ContentView: View {
                 }
                 Button("Stop") {
                     cameraService.stop()
+                }
+                Button("History (\(biteLogStore.todayCount) today)") {
+                    biteLogStore.refreshDateBuckets()
+                    openWindow(id: "history")
+                    NSApp.activate(ignoringOtherApps: true)
                 }
                 Spacer()
                 Button("Check for Updates…") {
@@ -66,6 +73,7 @@ struct ContentView: View {
                 Text(String(format: "Vision FPS: %.1f", cameraService.currentTargetFPS))
                 Text("Cycle: \(cameraService.monitoringSnapshot.cycleIndex)")
                 Text("Alerting: \(cameraService.isAlerting ? "Yes" : "No")")
+                Text("Bites today: \(biteLogStore.todayCount) (total: \(biteLogStore.entries.count))")
                 Text("Face visible: \(cameraService.detectionResult.faceBoundingBox == nil ? "No" : "Yes")")
                 Text("Mouth points: \(cameraService.detectionResult.mouthPoints.count)")
                 Text("Hand points: \(cameraService.detectionResult.handPoints.count)")
