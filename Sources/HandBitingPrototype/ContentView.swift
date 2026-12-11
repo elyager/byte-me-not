@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var cameraService: CameraService
+    @ObservedObject var updaterController: UpdaterController
 
     var body: some View {
         VStack(spacing: 16) {
@@ -25,6 +26,10 @@ struct ContentView: View {
                     cameraService.stop()
                 }
                 Spacer()
+                Button("Check for Updates…") {
+                    updaterController.checkForUpdates()
+                }
+                .disabled(!updaterController.canCheckForUpdates)
             }
         }
         .padding()
@@ -40,12 +45,18 @@ struct ContentView: View {
 
             Group {
                 Text("Status: \(cameraService.statusText)")
+                Text("Power: \(powerSummary)")
                 Text("Phase: \(cameraService.monitoringSnapshot.phase.rawValue)")
-                Text("Time left: \(formatSeconds(cameraService.monitoringSnapshot.secondsRemaining))")
+                Text("Time left: \(formatOptionalSeconds(cameraService.monitoringSnapshot.secondsRemaining))")
+                if let reason = cameraService.monitoringSnapshot.pauseReason {
+                    Text("Reason: \(reason)")
+                }
+                if cameraService.monitoringSnapshot.phase == .monitoring && cameraService.monitoringSnapshot.noFaceSeconds > 0 {
+                    Text("No face: \(cameraService.monitoringSnapshot.noFaceSeconds)s / \(cameraService.monitoringSnapshot.awayThresholdSeconds)s")
+                }
+                Text(String(format: "Vision FPS: %.1f", cameraService.currentTargetFPS))
                 Text("Cycle: \(cameraService.monitoringSnapshot.cycleIndex)")
                 Text("Alerting: \(cameraService.isAlerting ? "Yes" : "No")")
-                Text("Vision orientation: leftMirrored")
-                Text("Preview mirrored: \(cameraService.isPreviewMirrored ? "Yes" : "No")")
                 Text("Face visible: \(cameraService.detectionResult.faceBoundingBox == nil ? "No" : "Yes")")
                 Text("Mouth points: \(cameraService.detectionResult.mouthPoints.count)")
                 Text("Hand points: \(cameraService.detectionResult.handPoints.count)")
@@ -167,7 +178,20 @@ struct ContentView: View {
         }
     }
 
-    private func formatSeconds(_ totalSeconds: Int) -> String {
+    private var powerSummary: String {
+        let context = cameraService.systemContext
+        let profile = context.powerProfile.rawValue
+        if let level = context.batteryLevel {
+            let source = context.isOnACPower ? "AC" : "Bat"
+            return "\(source) \(level)% · \(profile)"
+        }
+        return profile
+    }
+
+    private func formatOptionalSeconds(_ totalSeconds: Int?) -> String {
+        guard let totalSeconds else {
+            return cameraService.monitoringSnapshot.phase == .monitoring ? "Continuous" : "--:--"
+        }
         let minutes = totalSeconds / 60
         let seconds = totalSeconds % 60
         return String(format: "%02d:%02d", minutes, seconds)

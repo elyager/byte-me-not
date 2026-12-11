@@ -25,7 +25,7 @@ struct BehaviorSnapshot: Sendable {
 
 struct BehaviorTuning: Sendable {
     var nearThreshold: Double = 0.52
-    var contactThreshold: Double = 1.00
+    var contactThreshold: Double = 0.80
     var clearThreshold: Double = 0.34
     var alpha: Double = 0.35
     var nearFramesRequired: Int = 5

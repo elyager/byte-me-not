@@ -2,16 +2,22 @@
 import PackageDescription
 
 let package = Package(
-    name: "HandBitingPrototype",
+    name: "ByteMeNot",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "HandBitingPrototype", targets: ["HandBitingPrototype"])
+        .executable(name: "ByteMeNot", targets: ["ByteMeNot"])
+    ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.7.0")
     ],
     targets: [
         .executableTarget(
-            name: "HandBitingPrototype",
+            name: "ByteMeNot",
+            dependencies: [
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             path: "Sources/HandBitingPrototype"
         )
     ]

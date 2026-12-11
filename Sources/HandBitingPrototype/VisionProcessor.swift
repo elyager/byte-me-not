@@ -3,59 +3,79 @@ import CoreGraphics
 import Vision
 
 final class VisionProcessor {
+    // Reused across frames on the serial visionQueue to avoid per-frame allocations.
+    private let faceRequest = VNDetectFaceLandmarksRequest()
+    private let handRequest: VNDetectHumanHandPoseRequest = {
+        let request = VNDetectHumanHandPoseRequest()
+        request.maximumHandCount = 2
+        return request
+    }()
+
     func process(sampleBuffer: CMSampleBuffer, orientation: CGImagePropertyOrientation) -> DetectionResult {
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            return .empty
-        }
+        autoreleasepool {
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                return .empty
+            }
 
-        let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+            let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+            let handler = VNImageRequestHandler(
+                cvPixelBuffer: pixelBuffer,
+                orientation: orientation,
+                options: [:]
+            )
 
-        let faceRequest = VNDetectFaceLandmarksRequest()
-        let handRequest = VNDetectHumanHandPoseRequest()
-        handRequest.maximumHandCount = 2
+            // 1. Detect face + mouth landmarks first.
+            do {
+                try handler.perform([faceRequest])
+            } catch {
+                return emptyResult(timestamp: timestamp)
+            }
 
-        let handler = VNImageRequestHandler(
-            cvPixelBuffer: pixelBuffer,
-            orientation: orientation,
-            options: [:]
-        )
+            guard let face = faceRequest.results?.max(by: { lhs, rhs in
+                lhs.boundingBox.width * lhs.boundingBox.height < rhs.boundingBox.width * rhs.boundingBox.height
+            }) else {
+                // Short-circuit: skip hand pose detection completely when no face is visible.
+                return emptyResult(timestamp: timestamp)
+            }
 
-        do {
-            try handler.perform([faceRequest, handRequest])
-        } catch {
+            // 2. Only run hand pose detection when a face is present.
+            do {
+                try handler.perform([handRequest])
+            } catch {
+                // Fall through with empty hand results while preserving face/mouth detection.
+            }
+
+            let mouthPoints = mouthPoints(for: face)
+            let mouthCenter = center(of: mouthPoints)
+            let handPoints = extractHandPoints(from: handRequest.results ?? [])
+            let nearestHand = nearestHandPoint(to: mouthCenter, handPoints: handPoints)
+            let nearestDistance = nearestHand.flatMap { hand in
+                mouthCenter.map { mouth in hypot(hand.x - mouth.x, hand.y - mouth.y) }
+            }
+            let score = proximityScore(nearestDistance: nearestDistance)
+
             return DetectionResult(
-                faceBoundingBox: nil,
-                mouthPoints: [],
-                mouthCenter: nil,
-                handPoints: [],
-                nearestHandPoint: nil,
-                nearestHandDistance: nil,
-                handNearMouthScore: 0,
+                faceBoundingBox: face.boundingBox,
+                mouthPoints: mouthPoints,
+                mouthCenter: mouthCenter,
+                handPoints: handPoints,
+                nearestHandPoint: nearestHand,
+                nearestHandDistance: nearestDistance,
+                handNearMouthScore: score,
                 timestamp: timestamp
             )
         }
+    }
 
-        let face = faceRequest.results?.max { lhs, rhs in
-            lhs.boundingBox.width * lhs.boundingBox.height < rhs.boundingBox.width * rhs.boundingBox.height
-        }
-
-        let mouthPoints = face.flatMap(mouthPoints(for:)) ?? []
-        let mouthCenter = center(of: mouthPoints)
-        let handPoints = extractHandPoints(from: handRequest.results ?? [])
-        let nearestHand = nearestHandPoint(to: mouthCenter, handPoints: handPoints)
-        let nearestDistance = nearestHand.flatMap { hand in
-            mouthCenter.map { mouth in hypot(hand.x - mouth.x, hand.y - mouth.y) }
-        }
-        let score = proximityScore(nearestDistance: nearestDistance)
-
-        return DetectionResult(
-            faceBoundingBox: face?.boundingBox,
-            mouthPoints: mouthPoints,
-            mouthCenter: mouthCenter,
-            handPoints: handPoints,
-            nearestHandPoint: nearestHand,
-            nearestHandDistance: nearestDistance,
-            handNearMouthScore: score,
+    private func emptyResult(timestamp: CFTimeInterval) -> DetectionResult {
+        DetectionResult(
+            faceBoundingBox: nil,
+            mouthPoints: [],
+            mouthCenter: nil,
+            handPoints: [],
+            nearestHandPoint: nil,
+            nearestHandDistance: nil,
+            handNearMouthScore: 0,
             timestamp: timestamp
         )
     }
