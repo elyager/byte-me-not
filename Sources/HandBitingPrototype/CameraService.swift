@@ -17,7 +17,21 @@ final class CameraService: NSObject, ObservableObject {
     @Published var behaviorTuning: BehaviorTuning = .default
     let visionOrientation: CGImagePropertyOrientation = .up
     @Published var isPreviewMirrored: Bool = true
+    @Published var isSoundEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(isSoundEnabled, forKey: Self.soundEnabledDefaultsKey)
+            if isSoundEnabled {
+                if isAlerting {
+                    soundAlertManager.startAlerting()
+                }
+            } else {
+                soundAlertManager.stopAlerting()
+            }
+        }
+    }
     let biteLogStore: BiteLogStore
+
+    private static let soundEnabledDefaultsKey = "soundAlertsEnabled"
 
     nonisolated static let idleProcessingFPS: Double = 1.5
     nonisolated static let activeProcessingFPS: Double = 7.0
@@ -50,6 +64,7 @@ final class CameraService: NSObject, ObservableObject {
 
     init(biteLogStore: BiteLogStore = BiteLogStore()) {
         self.biteLogStore = biteLogStore
+        self.isSoundEnabled = UserDefaults.standard.object(forKey: Self.soundEnabledDefaultsKey) as? Bool ?? true
         super.init()
         systemContext = contextMonitor.snapshot
 
@@ -254,16 +269,18 @@ final class CameraService: NSObject, ObservableObject {
     }
 
     private func startAlerting(reason: AlertReason) {
-        soundAlertManager.startAlerting()
+        if isSoundEnabled {
+            soundAlertManager.startAlerting()
+        }
         alertOverlayManager.show(reason: reason)
-        isAlerting = soundAlertManager.isAlerting
+        isAlerting = true
     }
 
     private func stopAlerting() {
         biteLogStore.recordBiteEnded()
         soundAlertManager.stopAlerting()
         alertOverlayManager.hide()
-        isAlerting = soundAlertManager.isAlerting
+        isAlerting = false
     }
 
     private func pauseCameraForInactiveWindow() {

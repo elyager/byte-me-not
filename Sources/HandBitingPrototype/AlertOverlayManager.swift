@@ -26,14 +26,15 @@ final class AlertOverlayManager {
         overlayWindows = screens.map { screen in
             let window = AlertBlockingWindow(
                 contentRect: screen.frame,
-                styleMask: [.borderless],
+                styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false,
                 screen: screen
             )
             window.setFrame(screen.frame, display: true)
+            window.isFloatingPanel = true
             window.level = .screenSaver
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.isOpaque = false
             window.backgroundColor = .clear
             window.hasShadow = false
@@ -44,10 +45,6 @@ final class AlertOverlayManager {
             window.orderFrontRegardless()
             return window
         }
-
-        // Bring the primary overlay to the front so it immediately interrupts whatever app is active.
-        NSApp.activate(ignoringOtherApps: true)
-        overlayWindows.first?.makeKeyAndOrderFront(nil)
     }
 
     func hide() {
@@ -62,9 +59,9 @@ final class AlertOverlayManager {
     }
 }
 
-private final class AlertBlockingWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+private final class AlertBlockingWindow: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
 }
 
 private struct AlertOverlayView: View {

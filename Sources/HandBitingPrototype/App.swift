@@ -16,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         cameraService.stopSynchronously()
     }
@@ -112,6 +116,8 @@ private struct MenuBarMenuView: View {
                 cameraService.stop()
             }
         }
+
+        Toggle("Sound Alerts", isOn: $cameraService.isSoundEnabled)
 
         Divider()
 

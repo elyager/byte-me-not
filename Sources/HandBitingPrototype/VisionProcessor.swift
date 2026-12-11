@@ -1,10 +1,20 @@
 import AVFoundation
 import CoreGraphics
+import CoreImage
 import Vision
 
 final class VisionProcessor {
+    // Fraction of frame width/height added on each side when retrying face detection
+    // on a padded canvas so very close (large / edge-clipped) faces fit Vision's detector scale.
+    private static let closeUpPadFraction: CGFloat = 0.75
+
     // Reused across frames on the serial visionQueue to avoid per-frame allocations.
-    private let faceRequest = VNDetectFaceLandmarksRequest()
+    private let faceRectRequest: VNDetectFaceRectanglesRequest = {
+        let request = VNDetectFaceRectanglesRequest()
+        request.revision = VNDetectFaceRectanglesRequestRevision3
+        return request
+    }()
+    private let faceLandmarksRequest = VNDetectFaceLandmarksRequest()
     private let handRequest: VNDetectHumanHandPoseRequest = {
         let request = VNDetectHumanHandPoseRequest()
         request.maximumHandCount = 2
@@ -24,16 +34,13 @@ final class VisionProcessor {
                 options: [:]
             )
 
-            // 1. Detect face + mouth landmarks first.
-            do {
-                try handler.perform([faceRequest])
-            } catch {
-                return emptyResult(timestamp: timestamp)
-            }
-
-            guard let face = faceRequest.results?.max(by: { lhs, rhs in
-                lhs.boundingBox.width * lhs.boundingBox.height < rhs.boundingBox.width * rhs.boundingBox.height
-            }) else {
+            // 1. Detect face + mouth landmarks first (using Revision 3 face detector,
+            // with a padded-canvas fallback for very close / partially occluded faces).
+            guard let detectedFace = detectFace(
+                using: handler,
+                pixelBuffer: pixelBuffer,
+                orientation: orientation
+            ) else {
                 // Short-circuit: skip hand pose detection completely when no face is visible.
                 return emptyResult(timestamp: timestamp)
             }
@@ -45,18 +52,18 @@ final class VisionProcessor {
                 // Fall through with empty hand results while preserving face/mouth detection.
             }
 
-            let mouthPoints = mouthPoints(for: face)
+            let mouthPoints = detectedFace.mouthPoints
             let mouthCenter = center(of: mouthPoints)
             let handPoints = extractHandPoints(from: handRequest.results ?? [])
             let nearestHand = nearestHandPoint(to: mouthCenter, handPoints: handPoints)
             let nearestDistance = nearestHand.flatMap { hand in
                 mouthCenter.map { mouth in hypot(hand.x - mouth.x, hand.y - mouth.y) }
             }
-            let faceScale = Double(max(face.boundingBox.width, face.boundingBox.height))
-            let score = proximityScore(nearestDistance: nearestDistance, faceBoundingBox: face.boundingBox)
+            let faceScale = Double(max(detectedFace.boundingBox.width, detectedFace.boundingBox.height))
+            let score = proximityScore(nearestDistance: nearestDistance, faceBoundingBox: detectedFace.boundingBox)
 
             return DetectionResult(
-                faceBoundingBox: face.boundingBox,
+                faceBoundingBox: detectedFace.boundingBox,
                 faceScale: faceScale,
                 mouthPoints: mouthPoints,
                 mouthCenter: mouthCenter,
@@ -67,6 +74,115 @@ final class VisionProcessor {
                 timestamp: timestamp
             )
         }
+    }
+
+    private struct DetectedFace {
+        let boundingBox: CGRect
+        let mouthPoints: [CGPoint]
+    }
+
+    private func detectFace(
+        using handler: VNImageRequestHandler,
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation
+    ) -> DetectedFace? {
+        if let rawFace = detectFace(on: handler, padFraction: 0) {
+            return rawFace
+        }
+
+        // Fallback for very close faces that exceed Vision's max face-size anchor:
+        // place the frame centered inside a neutral-gray padded canvas scaled back
+        // to the original dimensions, then un-map coordinates back to [0, 1].
+        let paddedImage = makePaddedImage(
+            from: pixelBuffer,
+            orientation: orientation,
+            padFraction: Self.closeUpPadFraction
+        )
+        let paddedHandler = VNImageRequestHandler(
+            ciImage: paddedImage,
+            orientation: .up,
+            options: [:]
+        )
+        return detectFace(on: paddedHandler, padFraction: Self.closeUpPadFraction)
+    }
+
+    private func detectFace(on handler: VNImageRequestHandler, padFraction: CGFloat) -> DetectedFace? {
+        do {
+            try handler.perform([faceRectRequest])
+        } catch {
+            return nil
+        }
+
+        guard let largestFace = faceRectRequest.results?.max(by: { lhs, rhs in
+            lhs.boundingBox.width * lhs.boundingBox.height < rhs.boundingBox.width * rhs.boundingBox.height
+        }) else {
+            return nil
+        }
+
+        faceLandmarksRequest.inputFaceObservations = [largestFace]
+        let landmarkedFace: VNFaceObservation
+        do {
+            try handler.perform([faceLandmarksRequest])
+            landmarkedFace = faceLandmarksRequest.results?.first ?? largestFace
+        } catch {
+            landmarkedFace = largestFace
+        }
+        faceLandmarksRequest.inputFaceObservations = nil
+
+        let rawBox = landmarkedFace.boundingBox
+        let rawMouth = mouthPoints(for: landmarkedFace)
+
+        guard padFraction > 0 else {
+            return DetectedFace(boundingBox: rawBox, mouthPoints: rawMouth)
+        }
+
+        return DetectedFace(
+            boundingBox: unmapRect(rawBox, padFraction: padFraction),
+            mouthPoints: rawMouth.map { unmapPoint($0, padFraction: padFraction) }
+        )
+    }
+
+    private func makePaddedImage(
+        from pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        padFraction: CGFloat
+    ) -> CIImage {
+        let oriented = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
+        let width = oriented.extent.width
+        let height = oriented.extent.height
+        let padX = width * padFraction
+        let padY = height * padFraction
+        let paddedExtent = CGRect(
+            x: oriented.extent.minX - padX,
+            y: oriented.extent.minY - padY,
+            width: width + (2 * padX),
+            height: height + (2 * padY)
+        )
+        let background = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5))
+            .cropped(to: paddedExtent)
+        let composited = oriented.composited(over: background)
+        let scale = 1.0 / (1.0 + (2.0 * padFraction))
+        return composited
+            .transformed(by: CGAffineTransform(translationX: -paddedExtent.minX, y: -paddedExtent.minY))
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    }
+
+    private func unmapRect(_ rect: CGRect, padFraction: CGFloat) -> CGRect {
+        let scale = 1.0 + (2.0 * padFraction)
+        return CGRect(
+            x: (rect.origin.x * scale) - padFraction,
+            y: (rect.origin.y * scale) - padFraction,
+            width: rect.width * scale,
+            height: rect.height * scale
+        )
+    }
+
+    private func unmapPoint(_ point: CGPoint, padFraction: CGFloat) -> CGPoint {
+        let scale = 1.0 + (2.0 * padFraction)
+        return CGPoint(
+            x: (point.x * scale) - padFraction,
+            y: (point.y * scale) - padFraction
+        )
     }
 
     private func emptyResult(timestamp: CFTimeInterval) -> DetectionResult {

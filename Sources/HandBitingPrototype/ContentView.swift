@@ -33,6 +33,7 @@ struct ContentView: View {
                     openWindow(id: "history")
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                Toggle("Sound Alerts", isOn: $cameraService.isSoundEnabled)
                 Spacer()
                 Button("Check for Updates…") {
                     updaterController.checkForUpdates()
