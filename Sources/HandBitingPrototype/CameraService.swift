@@ -49,12 +49,14 @@ final class CameraService: NSObject, ObservableObject {
     private nonisolated let visionQueue = DispatchQueue(label: "camera.vision.queue")
     private nonisolated let frameThrottleLock = OSAllocatedUnfairLock(initialState: FrameThrottleState(
         targetInterval: 1.0 / CameraService.idleProcessingFPS,
-        lastProcessedTimestamp: 0
+        lastProcessedTimestamp: 0,
+        eatingExclusionEnabled: BehaviorTuning.default.eatingExclusionEnabled
     ))
 
     private struct FrameThrottleState: Sendable {
         var targetInterval: CFTimeInterval
         var lastProcessedTimestamp: CFTimeInterval
+        var eatingExclusionEnabled: Bool
     }
 
     private nonisolated(unsafe) var isConfigured = false
@@ -160,6 +162,8 @@ final class CameraService: NSObject, ObservableObject {
         behaviorSnapshot = .initial
         stopAlerting()
         setProcessingFPS(Self.idleProcessingFPS)
+        let eatingEnabled = behaviorTuning.eatingExclusionEnabled
+        frameThrottleLock.withLock { $0.eatingExclusionEnabled = eatingEnabled }
     }
 
     func setPreviewMirrored(_ mirrored: Bool) {
@@ -390,13 +394,22 @@ final class CameraService: NSObject, ObservableObject {
         behaviorSnapshot = snapshot
         updateAlertState(for: snapshot)
 
+        if snapshot.isEatingSuppressed {
+            let remainingSeconds = max(1, Int(ceil(snapshot.eatingCooldownRemaining)))
+            statusText = "Monitoring (Eating · \(remainingSeconds)s)"
+        } else {
+            statusText = monitoringSnapshot.isExtended ? "Monitoring (Extended)" : "Monitoring"
+        }
+
         // Adaptive FPS: idle at 1.5 FPS, escalate to 7 FPS when hand approaches mouth, face is too close, or alert is active.
         let isApproachingTooClose = behaviorEngine.tuning.tooCloseEnabled && (
             snapshot.isTooClose ||
             snapshot.smoothedFaceScale >= behaviorEngine.tuning.tooCloseClearThreshold ||
             result.faceScale >= behaviorEngine.tuning.tooCloseClearThreshold
         )
-        let shouldEscalate = snapshot.state != .idle || result.handNearMouthScore >= 0.20 || isApproachingTooClose
+        let shouldEscalate = isApproachingTooClose || (
+            !snapshot.isEatingSuppressed && (snapshot.state != .idle || result.handNearMouthScore >= 0.20)
+        )
         let desiredFPS = shouldEscalate ? Self.activeProcessingFPS : Self.idleProcessingFPS
         if currentTargetFPS != desiredFPS {
             setProcessingFPS(desiredFPS)
@@ -404,7 +417,9 @@ final class CameraService: NSObject, ObservableObject {
 
         monitoringScheduler.reportDetection(
             faceVisible: result.faceBoundingBox != nil,
-            isSuspicious: snapshot.state == .nearMouth || result.handNearMouthScore >= 0.40 || isApproachingTooClose,
+            isSuspicious: isApproachingTooClose || (
+                !snapshot.isEatingSuppressed && (snapshot.state == .nearMouth || result.handNearMouthScore >= 0.40)
+            ),
             isAlerting: isAlerting
         )
     }
@@ -417,17 +432,21 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-        let shouldProcess = frameThrottleLock.withLock { state -> Bool in
+        let (shouldProcess, checkForEating) = frameThrottleLock.withLock { state -> (Bool, Bool) in
             if state.lastProcessedTimestamp == 0 || (timestamp - state.lastProcessedTimestamp) >= state.targetInterval {
                 state.lastProcessedTimestamp = timestamp
-                return true
+                return (true, state.eatingExclusionEnabled)
             }
-            return false
+            return (false, false)
         }
 
         guard shouldProcess else { return }
 
-        let result = visionProcessor.process(sampleBuffer: sampleBuffer, orientation: visionOrientation)
+        let result = visionProcessor.process(
+            sampleBuffer: sampleBuffer,
+            orientation: visionOrientation,
+            checkForEating: checkForEating
+        )
 
         Task { @MainActor [weak self] in
             self?.handleDetectionResult(result)

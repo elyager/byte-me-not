@@ -36,6 +36,7 @@ final class PreviewContainerView: NSView {
     private let nearestHandLayer = CAShapeLayer()
     private let connectorLayer = CAShapeLayer()
     private let mouthZoneLayer = CAShapeLayer()
+    private let eatingROILayer = CAShapeLayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -77,6 +78,12 @@ final class PreviewContainerView: NSView {
         mouthZoneLayer.lineWidth = 2
         mouthZoneLayer.lineDashPattern = [4, 4]
         layer?.addSublayer(mouthZoneLayer)
+
+        eatingROILayer.fillColor = NSColor.clear.cgColor
+        eatingROILayer.strokeColor = NSColor.systemCyan.withAlphaComponent(0.85).cgColor
+        eatingROILayer.lineWidth = 2
+        eatingROILayer.lineDashPattern = [6, 4]
+        layer?.addSublayer(eatingROILayer)
     }
 
     @available(*, unavailable)
@@ -94,6 +101,7 @@ final class PreviewContainerView: NSView {
         nearestHandLayer.frame = bounds
         connectorLayer.frame = bounds
         mouthZoneLayer.frame = bounds
+        eatingROILayer.frame = bounds
     }
 
     func setPreviewMirrored(_ mirrored: Bool) {
@@ -123,6 +131,12 @@ final class PreviewContainerView: NSView {
         nearestHandLayer.path = singlePointPath(for: result.nearestHandPoint, radius: 12).cgPath
         connectorLayer.path = connectorPath(mouthCenter: result.mouthCenter, handPoint: result.nearestHandPoint).cgPath
         mouthZoneLayer.path = mouthZonePath(center: result.mouthCenter, radius: 0.12).cgPath
+
+        let eatingROIPath = NSBezierPath()
+        if let roi = result.eatingRegionOfInterest {
+            eatingROIPath.appendRect(rectForNormalizedRect(roi))
+        }
+        eatingROILayer.path = eatingROIPath.cgPath
 
         CATransaction.commit()
     }

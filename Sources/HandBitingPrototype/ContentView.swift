@@ -88,6 +88,13 @@ struct ContentView: View {
                 Text("Near frames: \(cameraService.behaviorSnapshot.framesNearMouth)")
                 Text("Contact frames: \(cameraService.behaviorSnapshot.framesInContact)")
                 Text("Clear frames: \(cameraService.behaviorSnapshot.framesClear)")
+                Text("Eating suppressed: \(eatingSuppressionSummary)")
+                if let label = cameraService.behaviorSnapshot.lastEatingLabel ?? cameraService.detectionResult.eatingLabel {
+                    let confidence = cameraService.behaviorSnapshot.lastEatingLabel != nil
+                        ? cameraService.behaviorSnapshot.lastEatingConfidence
+                        : cameraService.detectionResult.eatingConfidence
+                    Text(String(format: "Eating match: %@ (%.2f)", label, confidence))
+                }
             }
 
             Divider()
@@ -171,6 +178,29 @@ struct ContentView: View {
                     value: cameraService.behaviorTuning.tooCloseFramesRequired,
                     range: 2...30
                 ) { cameraService.behaviorTuning.tooCloseFramesRequired = $0 }
+
+                Divider()
+
+                Toggle("Exclude eating", isOn: Binding(
+                    get: { cameraService.behaviorTuning.eatingExclusionEnabled },
+                    set: { cameraService.behaviorTuning.eatingExclusionEnabled = $0 }
+                ))
+
+                tuningRow(
+                    title: "Eating confidence",
+                    value: cameraService.behaviorTuning.eatingConfidenceThreshold,
+                    range: 0.05...0.80,
+                    step: 0.05,
+                    format: "%.2f"
+                ) { cameraService.behaviorTuning.eatingConfidenceThreshold = $0 }
+
+                tuningRow(
+                    title: "Eating cooldown (s)",
+                    value: cameraService.behaviorTuning.eatingCooldownSeconds,
+                    range: 5...120,
+                    step: 5,
+                    format: "%.0f"
+                ) { cameraService.behaviorTuning.eatingCooldownSeconds = $0 }
             }
 
             HStack {
@@ -226,6 +256,12 @@ struct ContentView: View {
                 step: 1
             )
         }
+    }
+
+    private var eatingSuppressionSummary: String {
+        guard cameraService.behaviorSnapshot.isEatingSuppressed else { return "No" }
+        let remaining = max(1, Int(ceil(cameraService.behaviorSnapshot.eatingCooldownRemaining)))
+        return "Yes (\(remaining)s)"
     }
 
     private var powerSummary: String {

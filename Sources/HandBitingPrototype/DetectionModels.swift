@@ -10,6 +10,10 @@ struct DetectionResult: Sendable {
     var nearestHandPoint: CGPoint?
     var nearestHandDistance: CGFloat?
     var handNearMouthScore: Double
+    var eatingClassificationRan: Bool
+    var eatingConfidence: Double
+    var eatingLabel: String?
+    var eatingRegionOfInterest: CGRect?
     var timestamp: CFTimeInterval
 
     var isLikelyNearMouth: Bool {
@@ -25,6 +29,10 @@ struct DetectionResult: Sendable {
         nearestHandPoint: nil,
         nearestHandDistance: nil,
         handNearMouthScore: 0,
+        eatingClassificationRan: false,
+        eatingConfidence: 0,
+        eatingLabel: nil,
+        eatingRegionOfInterest: nil,
         timestamp: 0
     )
 }

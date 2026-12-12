@@ -23,6 +23,10 @@ struct BehaviorSnapshot: Sendable {
     var framesTooClose: Int
     var framesTooCloseClear: Int
     var isTooClose: Bool
+    var isEatingSuppressed: Bool
+    var eatingCooldownRemaining: Double
+    var lastEatingLabel: String?
+    var lastEatingConfidence: Double
     var lastTransitionTimestamp: CFTimeInterval
 
     var activeAlertReason: AlertReason? {
@@ -48,6 +52,10 @@ struct BehaviorSnapshot: Sendable {
         framesTooClose: 0,
         framesTooCloseClear: 0,
         isTooClose: false,
+        isEatingSuppressed: false,
+        eatingCooldownRemaining: 0,
+        lastEatingLabel: nil,
+        lastEatingConfidence: 0,
         lastTransitionTimestamp: 0
     )
 }
@@ -65,6 +73,9 @@ struct BehaviorTuning: Sendable {
     var tooCloseClearThreshold: Double = 0.44
     var tooCloseFramesRequired: Int = 12
     var tooCloseClearFramesRequired: Int = 5
+    var eatingExclusionEnabled: Bool = true
+    var eatingConfidenceThreshold: Double = 0.25
+    var eatingCooldownSeconds: Double = 30.0
 
     static let `default` = BehaviorTuning()
 }
@@ -72,9 +83,11 @@ struct BehaviorTuning: Sendable {
 final class BehaviorEngine {
     private(set) var snapshot: BehaviorSnapshot = .initial
     var tuning: BehaviorTuning = .default
+    private var eatingSuppressedUntil: CFTimeInterval = 0
 
     func reset() {
         snapshot = .initial
+        eatingSuppressedUntil = 0
     }
 
     func process(_ result: DetectionResult) -> BehaviorSnapshot {
@@ -93,40 +106,73 @@ final class BehaviorEngine {
         next.smoothedScore = smoothed
         next.smoothedFaceScale = smoothedFaceScale
 
-        if smoothed >= tuning.nearThreshold {
-            next.framesNearMouth += 1
-            next.framesClear = 0
-        } else if smoothed <= tuning.clearThreshold {
-            next.framesClear += 1
-            next.framesNearMouth = 0
-        }
+        if tuning.eatingExclusionEnabled {
+            if result.eatingClassificationRan,
+               result.eatingConfidence >= tuning.eatingConfidenceThreshold {
+                eatingSuppressedUntil = max(eatingSuppressedUntil, result.timestamp + tuning.eatingCooldownSeconds)
+                next.lastEatingLabel = result.eatingLabel
+                next.lastEatingConfidence = result.eatingConfidence
+            }
 
-        if smoothed >= tuning.contactThreshold {
-            next.framesInContact += 1
-        } else if smoothed <= tuning.clearThreshold {
-            next.framesInContact = 0
+            let remaining = result.timestamp > 0 ? max(0, eatingSuppressedUntil - result.timestamp) : 0
+            next.isEatingSuppressed = remaining > 0
+            next.eatingCooldownRemaining = remaining
+            if !next.isEatingSuppressed {
+                next.lastEatingLabel = nil
+                next.lastEatingConfidence = 0
+            }
         } else {
-            next.framesInContact = max(0, next.framesInContact - 1)
+            eatingSuppressedUntil = 0
+            next.isEatingSuppressed = false
+            next.eatingCooldownRemaining = 0
+            next.lastEatingLabel = nil
+            next.lastEatingConfidence = 0
         }
 
-        switch snapshot.state {
-        case .idle:
-            if next.framesNearMouth >= tuning.nearFramesRequired {
-                next.state = .nearMouth
-                next.lastTransitionTimestamp = result.timestamp
-            }
-        case .nearMouth:
-            if next.framesInContact >= tuning.contactFramesRequired {
-                next.state = .likelyContact
-                next.lastTransitionTimestamp = result.timestamp
-            } else if next.framesClear >= tuning.clearFramesRequired {
+        if next.isEatingSuppressed {
+            next.framesNearMouth = 0
+            next.framesInContact = 0
+            next.framesClear = 0
+            if snapshot.state != .idle {
                 next.state = .idle
                 next.lastTransitionTimestamp = result.timestamp
             }
-        case .likelyContact:
-            if next.framesClear >= tuning.clearFramesRequired {
-                next.state = .idle
-                next.lastTransitionTimestamp = result.timestamp
+        } else {
+            if smoothed >= tuning.nearThreshold {
+                next.framesNearMouth += 1
+                next.framesClear = 0
+            } else if smoothed <= tuning.clearThreshold {
+                next.framesClear += 1
+                next.framesNearMouth = 0
+            }
+
+            if smoothed >= tuning.contactThreshold {
+                next.framesInContact += 1
+            } else if smoothed <= tuning.clearThreshold {
+                next.framesInContact = 0
+            } else {
+                next.framesInContact = max(0, next.framesInContact - 1)
+            }
+
+            switch snapshot.state {
+            case .idle:
+                if next.framesNearMouth >= tuning.nearFramesRequired {
+                    next.state = .nearMouth
+                    next.lastTransitionTimestamp = result.timestamp
+                }
+            case .nearMouth:
+                if next.framesInContact >= tuning.contactFramesRequired {
+                    next.state = .likelyContact
+                    next.lastTransitionTimestamp = result.timestamp
+                } else if next.framesClear >= tuning.clearFramesRequired {
+                    next.state = .idle
+                    next.lastTransitionTimestamp = result.timestamp
+                }
+            case .likelyContact:
+                if next.framesClear >= tuning.clearFramesRequired {
+                    next.state = .idle
+                    next.lastTransitionTimestamp = result.timestamp
+                }
             }
         }
 
