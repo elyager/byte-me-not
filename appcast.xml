@@ -6,6 +6,15 @@
     <description>Updates for Byte Me Not</description>
     <language>en</language>
     <item>
+      <title>Version 0.1.5</title>
+      <pubDate>Sat, 12 Dec 2026 00:21:49 GMT</pubDate>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/elyager/byte-me-not/releases/tag/v0.1.5</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/elyager/byte-me-not/releases/download/v0.1.5/Byte-Me-Not-0.1.5-arm64.dmg" sparkle:edSignature="2awi6o170yjzScXd6tLhNQBIqX+Qx3ZtaP9N1eTXJuP38K1MC1DZ4iKDLSK48HmMnuHcGoUB67YT2kQiAe/jBQ==" length="1575765" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 0.1.4</title>
       <pubDate>Fri, 11 Dec 2026 09:46:17 GMT</pubDate>
       <sparkle:version>5</sparkle:version>
