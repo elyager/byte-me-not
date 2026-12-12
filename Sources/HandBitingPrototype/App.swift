@@ -47,8 +47,8 @@ struct HandBitingPrototypeApp: App {
                 updaterController: appDelegate.updaterController
             )
         }
-        .windowResizability(.contentSize)
-        .defaultSize(width: 1000, height: 760)
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 1160, height: 740)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
