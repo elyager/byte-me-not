@@ -5,6 +5,7 @@ import IOKit.ps
 
 enum PowerProfile: String, Sendable, Equatable {
     case acPower = "Plugged In (Continuous)"
+    case batteryContinuous = "Battery (Continuous)"
     case batteryBalanced = "Battery (2m ON / 8m OFF)"
     case batterySaver = "Battery Saver (1m ON / 9m OFF)"
     case batteryPaused = "Power Paused"
@@ -14,6 +15,7 @@ struct SystemContextSnapshot: Sendable, Equatable {
     var isOnACPower: Bool
     var batteryLevel: Int?
     var isLowPowerMode: Bool
+    var continuousOnBattery: Bool
     var thermalState: ProcessInfo.ThermalState
     var isScreenLocked: Bool
     var isDisplayAsleep: Bool
@@ -31,7 +33,13 @@ struct SystemContextSnapshot: Sendable, Equatable {
         if let batteryLevel, batteryLevel < 20 {
             return .batteryPaused
         }
-        if isLowPowerMode || (batteryLevel ?? 100) < 40 {
+        if isLowPowerMode || (batteryLevel ?? 100) < 30 {
+            return .batterySaver
+        }
+        if continuousOnBattery {
+            return .batteryContinuous
+        }
+        if (batteryLevel ?? 100) < 40 {
             return .batterySaver
         }
         return .batteryBalanced
@@ -58,6 +66,7 @@ struct SystemContextSnapshot: Sendable, Equatable {
         isOnACPower: true,
         batteryLevel: nil,
         isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+        continuousOnBattery: true,
         thermalState: ProcessInfo.processInfo.thermalState,
         isScreenLocked: false,
         isDisplayAsleep: false,
@@ -125,6 +134,10 @@ final class SystemContextMonitor {
 
     func setCameraInterrupted(_ interrupted: Bool) {
         update { $0.isCameraInterrupted = interrupted }
+    }
+
+    func setContinuousOnBattery(_ enabled: Bool) {
+        update { $0.continuousOnBattery = enabled }
     }
 
     nonisolated func secondsSinceLastUserInput() -> TimeInterval {

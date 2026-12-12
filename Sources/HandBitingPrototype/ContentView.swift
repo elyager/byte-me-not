@@ -414,6 +414,10 @@ private struct SettingsPanelView: View {
                                 set: { cameraService.setPreviewMirrored($0) }
                             )
                         )
+                        Toggle("Continuous on battery", isOn: $cameraService.isContinuousOnBattery)
+                        Text("Switches to Battery Saver below 30% or in Low Power Mode, and pauses below 20%.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
                     PanelSectionCard(title: "Hand-Biting Detection") {

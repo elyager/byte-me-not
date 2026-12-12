@@ -30,9 +30,16 @@ final class CameraService: NSObject, ObservableObject {
             }
         }
     }
+    @Published var isContinuousOnBattery: Bool {
+        didSet {
+            UserDefaults.standard.set(isContinuousOnBattery, forKey: Self.continuousOnBatteryDefaultsKey)
+            contextMonitor.setContinuousOnBattery(isContinuousOnBattery)
+        }
+    }
     let biteLogStore: BiteLogStore
 
     private static let soundEnabledDefaultsKey = "soundAlertsEnabled"
+    private static let continuousOnBatteryDefaultsKey = "continuousOnBattery"
 
     nonisolated static let idleProcessingFPS: Double = 1.5
     nonisolated static let activeProcessingFPS: Double = 7.0
@@ -68,7 +75,10 @@ final class CameraService: NSObject, ObservableObject {
     init(biteLogStore: BiteLogStore = BiteLogStore()) {
         self.biteLogStore = biteLogStore
         self.isSoundEnabled = UserDefaults.standard.object(forKey: Self.soundEnabledDefaultsKey) as? Bool ?? true
+        let continuousOnBattery = UserDefaults.standard.object(forKey: Self.continuousOnBatteryDefaultsKey) as? Bool ?? true
+        self.isContinuousOnBattery = continuousOnBattery
         super.init()
+        contextMonitor.setContinuousOnBattery(continuousOnBattery)
         systemContext = contextMonitor.snapshot
 
         monitoringScheduler.secondsSinceLastUserInput = { [weak contextMonitor] in

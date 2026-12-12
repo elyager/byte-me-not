@@ -118,6 +118,7 @@ private struct MenuBarMenuView: View {
         }
 
         Toggle("Sound Alerts", isOn: $cameraService.isSoundEnabled)
+        Toggle("Continuous on Battery", isOn: $cameraService.isContinuousOnBattery)
 
         Divider()
 

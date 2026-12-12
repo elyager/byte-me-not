@@ -112,16 +112,16 @@ final class MonitoringScheduler {
         let newProfile = context.powerProfile
         if newProfile != previousProfile {
             switch (phase, newProfile) {
-            case (.resting, .acPower):
-                // Plugged in during a battery rest window -> resume continuous monitoring immediately.
+            case (.resting, .acPower), (.resting, .batteryContinuous):
+                // Plugged in or switched to continuous mode during a rest window -> resume immediately.
                 enterMonitoring()
-            case (.monitoring, .acPower):
-                // Switched to AC while monitoring -> drop the countdown and run continuously.
+            case (.monitoring, .acPower), (.monitoring, .batteryContinuous):
+                // Switched to continuous profile while monitoring -> drop the countdown.
                 secondsRemaining = nil
                 extensionCount = 0
                 emitState()
             case (.monitoring, .batteryBalanced), (.monitoring, .batterySaver):
-                // Unplugged while monitoring -> cap remaining time to the new battery ON window.
+                // Switched to duty-cycled battery profile -> cap remaining time to the new ON window.
                 let onDuration = onWindowSeconds(for: newProfile)
                 if let current = secondsRemaining {
                     secondsRemaining = min(current, onDuration)
@@ -312,7 +312,7 @@ final class MonitoringScheduler {
 
     private func onWindowSecondsIfTimed(for profile: PowerProfile) -> Int? {
         switch profile {
-        case .acPower:
+        case .acPower, .batteryContinuous:
             return nil
         case .batteryBalanced:
             return policy.batteryBalancedOnSeconds
@@ -327,7 +327,7 @@ final class MonitoringScheduler {
         switch profile {
         case .batterySaver:
             return policy.batterySaverOnSeconds
-        case .batteryBalanced, .acPower, .batteryPaused:
+        case .batteryBalanced, .batteryContinuous, .acPower, .batteryPaused:
             return policy.batteryBalancedOnSeconds
         }
     }
@@ -336,7 +336,7 @@ final class MonitoringScheduler {
         switch profile {
         case .batterySaver:
             return policy.batterySaverOffSeconds
-        case .batteryBalanced, .acPower, .batteryPaused:
+        case .batteryBalanced, .batteryContinuous, .acPower, .batteryPaused:
             return policy.batteryBalancedOffSeconds
         }
     }
