@@ -75,7 +75,7 @@ struct ContentView: View {
                 Text(String(format: "Vision FPS: %.1f", cameraService.currentTargetFPS))
                 Text("Cycle: \(cameraService.monitoringSnapshot.cycleIndex)")
                 Text("Alerting: \(cameraService.isAlerting ? "Yes" : "No")")
-                Text("Bites today: \(biteLogStore.todayCount) (total: \(biteLogStore.entries.count))")
+                Text("Today (7 AM–7 AM): \(biteLogStore.todayBiteCount) \(biteLogStore.todayBiteCount == 1 ? "bite" : "bites"), \(biteLogStore.todayTooCloseCount) too close (total: \(biteLogStore.entries.count))")
                 Text("Face visible: \(cameraService.detectionResult.faceBoundingBox == nil ? "No" : "Yes")")
                 Text(String(format: "Face scale: %.2f (smoothed: %.2f)", cameraService.detectionResult.faceScale, cameraService.behaviorSnapshot.smoothedFaceScale))
                 Text("Too close: \(cameraService.behaviorSnapshot.isTooClose ? "Yes" : "No") (frames: \(cameraService.behaviorSnapshot.framesTooClose))")

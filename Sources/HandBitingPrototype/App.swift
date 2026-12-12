@@ -58,10 +58,10 @@ struct HandBitingPrototypeApp: App {
             }
         }
 
-        Window("Bite History", id: "history") {
+        Window("Activity History", id: "history") {
             BiteHistoryView(store: appDelegate.biteLogStore)
         }
-        .defaultSize(width: 580, height: 520)
+        .defaultSize(width: 620, height: 600)
     }
 }
 
@@ -92,7 +92,7 @@ private struct MenuBarMenuView: View {
 
     var body: some View {
         Text("Status: \(cameraService.statusText)")
-        Text("Today: \(biteLogStore.todayCount) \(biteLogStore.todayCount == 1 ? "event" : "events")")
+        Text("Today (7 AM–7 AM): \(biteLogStore.todayBiteCount) \(biteLogStore.todayBiteCount == 1 ? "bite" : "bites"), \(biteLogStore.todayTooCloseCount) too close")
 
         Divider()
 
@@ -101,7 +101,7 @@ private struct MenuBarMenuView: View {
             NSApp.activate(ignoringOtherApps: true)
         }
 
-        Button("Bite History…") {
+        Button("Activity History…") {
             biteLogStore.refreshDateBuckets()
             openWindow(id: "history")
             NSApp.activate(ignoringOtherApps: true)

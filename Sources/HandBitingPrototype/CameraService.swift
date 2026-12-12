@@ -252,13 +252,23 @@ final class CameraService: NSObject, ObservableObject {
 
     private func updateAlertState(for snapshot: BehaviorSnapshot) {
         if snapshot.state == .likelyContact {
-            if biteLogStore.activeEntryID == nil {
-                biteLogStore.recordBiteStarted(score: snapshot.smoothedScore)
+            if biteLogStore.activeEntryID(for: .handBiting) == nil {
+                biteLogStore.recordEventStarted(.handBiting, score: snapshot.smoothedScore)
             } else {
-                biteLogStore.updateActiveBite(score: snapshot.smoothedScore)
+                biteLogStore.updateActiveEvent(.handBiting, score: snapshot.smoothedScore)
             }
         } else {
-            biteLogStore.recordBiteEnded()
+            biteLogStore.recordEventEnded(.handBiting)
+        }
+
+        if snapshot.isTooClose {
+            if biteLogStore.activeEntryID(for: .tooClose) == nil {
+                biteLogStore.recordEventStarted(.tooClose, score: snapshot.smoothedFaceScale)
+            } else {
+                biteLogStore.updateActiveEvent(.tooClose, score: snapshot.smoothedFaceScale)
+            }
+        } else {
+            biteLogStore.recordEventEnded(.tooClose)
         }
 
         if let reason = snapshot.activeAlertReason {
@@ -277,7 +287,7 @@ final class CameraService: NSObject, ObservableObject {
     }
 
     private func stopAlerting() {
-        biteLogStore.recordBiteEnded()
+        biteLogStore.recordAllActiveEventsEnded()
         soundAlertManager.stopAlerting()
         alertOverlayManager.hide()
         isAlerting = false

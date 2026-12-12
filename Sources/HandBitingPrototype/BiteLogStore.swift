@@ -1,11 +1,86 @@
+import AppKit
 import Foundation
 import Observation
 
+enum BiteLogEventKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case handBiting
+    case tooClose
+
+    var displayName: String {
+        switch self {
+        case .handBiting:
+            return "Hand Biting"
+        case .tooClose:
+            return "Too Close"
+        }
+    }
+
+    var metricLabel: String {
+        switch self {
+        case .handBiting:
+            return "Peak score"
+        case .tooClose:
+            return "Peak face scale"
+        }
+    }
+}
+
+enum BiteEventKindFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "All"
+    case handBiting = "Hand Biting"
+    case tooClose = "Too Close"
+
+    var id: String { rawValue }
+
+    func matches(_ kind: BiteLogEventKind) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .handBiting:
+            return kind == .handBiting
+        case .tooClose:
+            return kind == .tooClose
+        }
+    }
+}
+
 struct BiteLogEntry: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
+    let kind: BiteLogEventKind
     let startedAt: Date
     var endedAt: Date?
     var peakScore: Double
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case startedAt
+        case endedAt
+        case peakScore
+    }
+
+    init(
+        id: UUID,
+        kind: BiteLogEventKind = .handBiting,
+        startedAt: Date,
+        endedAt: Date? = nil,
+        peakScore: Double
+    ) {
+        self.id = id
+        self.kind = kind
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.peakScore = peakScore
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        kind = try container.decodeIfPresent(BiteLogEventKind.self, forKey: .kind) ?? .handBiting
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        endedAt = try container.decodeIfPresent(Date.self, forKey: .endedAt)
+        peakScore = try container.decode(Double.self, forKey: .peakScore)
+    }
 
     var isActive: Bool {
         endedAt == nil
@@ -20,6 +95,58 @@ struct BiteLogEntry: Identifiable, Codable, Hashable, Sendable {
 struct BiteDaySection: Identifiable, Hashable, Sendable {
     let id: Date
     let entries: [BiteLogEntry]
+
+    var handBitingCount: Int {
+        entries.reduce(0) { $0 + ($1.kind == .handBiting ? 1 : 0) }
+    }
+
+    var tooCloseCount: Int {
+        entries.reduce(0) { $0 + ($1.kind == .tooClose ? 1 : 0) }
+    }
+}
+
+struct BiteHourlyBucket: Identifiable, Hashable, Sendable {
+    /// Offset from `BiteLogStore.dayStartHour` (0 = 7 AM, 17 = 12 AM next morning, 23 = 6 AM next morning).
+    let id: Int
+    /// Clock hour in 0...23.
+    let hour: Int
+    let handBitingCount: Int
+    let tooCloseCount: Int
+
+    var totalCount: Int {
+        handBitingCount + tooCloseCount
+    }
+
+    var shortLabel: String {
+        switch hour {
+        case 0:
+            return "12a"
+        case 1..<12:
+            return "\(hour)a"
+        case 12:
+            return "12p"
+        default:
+            return "\(hour - 12)p"
+        }
+    }
+
+    var hourRangeLabel: String {
+        let nextHour = (hour + 1) % 24
+        return "\(Self.formattedHour(hour)) – \(Self.formattedHour(nextHour))"
+    }
+
+    private static func formattedHour(_ hour: Int) -> String {
+        switch hour {
+        case 0:
+            return "12 AM"
+        case 1..<12:
+            return "\(hour) AM"
+        case 12:
+            return "12 PM"
+        default:
+            return "\(hour - 12) PM"
+        }
+    }
 }
 
 enum BiteHistoryFilter: String, CaseIterable, Identifiable, Sendable {
@@ -33,18 +160,34 @@ enum BiteHistoryFilter: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 @Observable
 final class BiteLogStore {
+    /// Logical days run from 7:00 AM to 7:00 AM the next morning.
+    /// Early-morning events (12:00 AM – 6:59 AM) count toward the previous day.
+    static let dayStartHour = 7
+
     let logFileURL: URL
 
     private(set) var entries: [BiteLogEntry] = []
-    private(set) var activeEntryID: UUID?
+    private(set) var activeEntryIDs: [BiteLogEventKind: UUID] = [:]
+    private(set) var currentLogicalDayStart: Date = BiteLogStore.startOfLogicalDay(for: Date())
     private(set) var todayCount: Int = 0
+    private(set) var todayBiteCount: Int = 0
+    private(set) var todayTooCloseCount: Int = 0
     private(set) var todayDuration: TimeInterval = 0
     private(set) var last7DaysCount: Int = 0
+    private(set) var last7DaysBiteCount: Int = 0
+    private(set) var last7DaysTooCloseCount: Int = 0
+    private(set) var totalBiteCount: Int = 0
+    private(set) var totalTooCloseCount: Int = 0
     private(set) var filteredEntries: [BiteLogEntry] = []
     private(set) var filteredSections: [BiteDaySection] = []
+    private(set) var hourlyTimeline: [BiteHourlyBucket] = []
     private(set) var lastSaveError: String?
 
-    var selectedFilter: BiteHistoryFilter = .allTime {
+    var activeEntryID: UUID? {
+        activeEntryIDs[.handBiting]
+    }
+
+    var selectedFilter: BiteHistoryFilter = .today {
         didSet {
             if selectedFilter != oldValue {
                 recomputeDerived()
@@ -52,9 +195,30 @@ final class BiteLogStore {
         }
     }
 
+    var selectedKindFilter: BiteEventKindFilter = .all {
+        didSet {
+            if selectedKindFilter != oldValue {
+                recomputeDerived()
+            }
+        }
+    }
+
+    @ObservationIgnored private nonisolated(unsafe) var rolloverTimer: Timer?
+    @ObservationIgnored private nonisolated(unsafe) var systemObservers: [NSObjectProtocol] = []
+
     init(fileURL: URL? = nil) {
         self.logFileURL = fileURL ?? Self.defaultLogFileURL()
         load()
+        registerSystemObservers()
+        scheduleNextDayRolloverRefresh()
+    }
+
+    deinit {
+        rolloverTimer?.invalidate()
+        for observer in systemObservers {
+            NotificationCenter.default.removeObserver(observer)
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
     }
 
     static func defaultLogFileURL() -> URL {
@@ -65,26 +229,60 @@ final class BiteLogStore {
             .appendingPathComponent("bite-logs.json")
     }
 
-    func recordBiteStarted(at date: Date = Date(), score: Double) {
-        if activeEntryID != nil {
-            updateActiveBite(score: score)
+    /// Returns the 7:00 AM start timestamp of the logical day containing `date`.
+    /// For times before 7:00 AM (00:00–06:59), returns 7:00 AM of the previous calendar day.
+    static func startOfLogicalDay(for date: Date, calendar: Calendar = .current) -> Date {
+        let midnight = calendar.startOfDay(for: date)
+        let boundaryToday = calendar.date(bySettingHour: dayStartHour, minute: 0, second: 0, of: midnight)
+            ?? midnight.addingTimeInterval(TimeInterval(dayStartHour * 3600))
+        if date >= boundaryToday {
+            return boundaryToday
+        }
+        let previousMidnight = calendar.date(byAdding: .day, value: -1, to: midnight)
+            ?? midnight.addingTimeInterval(-86_400)
+        return calendar.date(bySettingHour: dayStartHour, minute: 0, second: 0, of: previousMidnight)
+            ?? previousMidnight.addingTimeInterval(TimeInterval(dayStartHour * 3600))
+    }
+
+    /// Returns the logical day start offset by `days` calendar days from `logicalDayStart`, anchored at 7:00 AM.
+    static func addingLogicalDays(_ days: Int, to logicalDayStart: Date, calendar: Calendar = .current) -> Date {
+        let anchorMidnight = calendar.startOfDay(for: logicalDayStart)
+        let targetMidnight = calendar.date(byAdding: .day, value: days, to: anchorMidnight) ?? anchorMidnight
+        return calendar.date(bySettingHour: dayStartHour, minute: 0, second: 0, of: targetMidnight)
+            ?? targetMidnight.addingTimeInterval(TimeInterval(dayStartHour * 3600))
+    }
+
+    /// Returns the 0...23 bucket offset within a 7 AM – 7 AM logical day.
+    static func timelineHourOffset(for date: Date, calendar: Calendar = .current) -> Int {
+        let hour = calendar.component(.hour, from: date)
+        return (hour - dayStartHour + 24) % 24
+    }
+
+    func activeEntryID(for kind: BiteLogEventKind) -> UUID? {
+        activeEntryIDs[kind]
+    }
+
+    func recordEventStarted(_ kind: BiteLogEventKind, at date: Date = Date(), score: Double) {
+        if activeEntryIDs[kind] != nil {
+            updateActiveEvent(kind, score: score)
             return
         }
 
         let entry = BiteLogEntry(
             id: UUID(),
+            kind: kind,
             startedAt: date,
             endedAt: nil,
             peakScore: score
         )
         entries.insert(entry, at: 0)
-        activeEntryID = entry.id
+        activeEntryIDs[kind] = entry.id
         recomputeDerived(now: date)
         save()
     }
 
-    func updateActiveBite(score: Double) {
-        guard let activeID = activeEntryID,
+    func updateActiveEvent(_ kind: BiteLogEventKind, score: Double) {
+        guard let activeID = activeEntryIDs[kind],
               let index = entries.firstIndex(where: { $0.id == activeID }) else {
             return
         }
@@ -94,21 +292,40 @@ final class BiteLogStore {
         }
     }
 
-    func recordBiteEnded(at date: Date = Date()) {
-        guard let activeID = activeEntryID,
+    func recordEventEnded(_ kind: BiteLogEventKind, at date: Date = Date()) {
+        guard let activeID = activeEntryIDs[kind],
               let index = entries.firstIndex(where: { $0.id == activeID }) else {
-            activeEntryID = nil
+            activeEntryIDs.removeValue(forKey: kind)
             return
         }
         entries[index].endedAt = max(entries[index].startedAt, date)
-        activeEntryID = nil
+        activeEntryIDs.removeValue(forKey: kind)
         recomputeDerived(now: date)
         save()
     }
 
+    func recordAllActiveEventsEnded(at date: Date = Date()) {
+        guard !activeEntryIDs.isEmpty else { return }
+        for kind in Array(activeEntryIDs.keys) {
+            recordEventEnded(kind, at: date)
+        }
+    }
+
+    func recordBiteStarted(at date: Date = Date(), score: Double) {
+        recordEventStarted(.handBiting, at: date, score: score)
+    }
+
+    func updateActiveBite(score: Double) {
+        updateActiveEvent(.handBiting, score: score)
+    }
+
+    func recordBiteEnded(at date: Date = Date()) {
+        recordEventEnded(.handBiting, at: date)
+    }
+
     func deleteEntry(id: UUID) {
-        if activeEntryID == id {
-            activeEntryID = nil
+        for (kind, activeID) in activeEntryIDs where activeID == id {
+            activeEntryIDs.removeValue(forKey: kind)
         }
         entries.removeAll { $0.id == id }
         recomputeDerived()
@@ -116,7 +333,7 @@ final class BiteLogStore {
     }
 
     func clearAll() {
-        activeEntryID = nil
+        activeEntryIDs.removeAll()
         entries.removeAll()
         recomputeDerived()
         save()
@@ -124,6 +341,7 @@ final class BiteLogStore {
 
     func refreshDateBuckets(now: Date = Date()) {
         recomputeDerived(now: now)
+        scheduleNextDayRolloverRefresh(from: now)
     }
 
     func ensureLogFileExists() {
@@ -137,7 +355,7 @@ final class BiteLogStore {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
-        var lines: [String] = ["id,started_at,ended_at,duration_seconds,peak_score"]
+        var lines: [String] = ["id,kind,started_at,ended_at,duration_seconds,peak_score"]
         lines.reserveCapacity(source.count + 1)
 
         for entry in source {
@@ -145,10 +363,58 @@ final class BiteLogStore {
             let endText = entry.endedAt.map { formatter.string(from: $0) } ?? ""
             let durationText = String(format: "%.1f", entry.duration())
             let scoreText = String(format: "%.3f", entry.peakScore)
-            lines.append("\(entry.id.uuidString),\(startText),\(endText),\(durationText),\(scoreText)")
+            lines.append("\(entry.id.uuidString),\(entry.kind.rawValue),\(startText),\(endText),\(durationText),\(scoreText)")
         }
 
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    private func registerSystemObservers() {
+        systemObservers.append(
+            NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshDateBuckets()
+                }
+            }
+        )
+        systemObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .NSSystemClockDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshDateBuckets()
+                }
+            }
+        )
+        systemObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .NSSystemTimeZoneDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshDateBuckets()
+                }
+            }
+        )
+    }
+
+    private func scheduleNextDayRolloverRefresh(from now: Date = Date()) {
+        rolloverTimer?.invalidate()
+        let todayStart = Self.startOfLogicalDay(for: now)
+        let nextDayStart = Self.addingLogicalDays(1, to: todayStart)
+        let interval = max(1, nextDayStart.timeIntervalSince(now) + 1)
+        rolloverTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshDateBuckets()
+            }
+        }
     }
 
     private func load() {
@@ -203,47 +469,99 @@ final class BiteLogStore {
 
     private func recomputeDerived(now: Date = Date()) {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: now)
-        let sevenDaysAgo = calendar.date(byAdding: .day, value: -6, to: startOfToday) ?? startOfToday
+        let startOfToday = Self.startOfLogicalDay(for: now, calendar: calendar)
+        let startOfTomorrow = Self.addingLogicalDays(1, to: startOfToday, calendar: calendar)
+        let sevenDaysAgo = Self.addingLogicalDays(-6, to: startOfToday, calendar: calendar)
 
-        var todayEvents = 0
+        currentLogicalDayStart = startOfToday
+
+        var todayBites = 0
+        var todayTooClose = 0
         var todaySeconds: TimeInterval = 0
-        var weekEvents = 0
+        var weekBites = 0
+        var weekTooClose = 0
+        var allBites = 0
+        var allTooClose = 0
 
         for entry in entries {
-            if entry.startedAt >= startOfToday {
-                todayEvents += 1
+            switch entry.kind {
+            case .handBiting:
+                allBites += 1
+            case .tooClose:
+                allTooClose += 1
+            }
+
+            if entry.startedAt >= startOfToday && entry.startedAt < startOfTomorrow {
+                switch entry.kind {
+                case .handBiting:
+                    todayBites += 1
+                case .tooClose:
+                    todayTooClose += 1
+                }
                 todaySeconds += entry.duration(asOf: now)
             }
-            if entry.startedAt >= sevenDaysAgo {
-                weekEvents += 1
+
+            if entry.startedAt >= sevenDaysAgo && entry.startedAt < startOfTomorrow {
+                switch entry.kind {
+                case .handBiting:
+                    weekBites += 1
+                case .tooClose:
+                    weekTooClose += 1
+                }
             }
         }
 
-        todayCount = todayEvents
+        todayBiteCount = todayBites
+        todayTooCloseCount = todayTooClose
+        todayCount = todayBites + todayTooClose
         todayDuration = todaySeconds
-        last7DaysCount = weekEvents
+        last7DaysBiteCount = weekBites
+        last7DaysTooCloseCount = weekTooClose
+        last7DaysCount = weekBites + weekTooClose
+        totalBiteCount = allBites
+        totalTooCloseCount = allTooClose
 
-        let matching: [BiteLogEntry]
+        let rangeMatching: [BiteLogEntry]
         switch selectedFilter {
         case .today:
-            matching = entries.filter { $0.startedAt >= startOfToday }
+            rangeMatching = entries.filter { $0.startedAt >= startOfToday && $0.startedAt < startOfTomorrow }
         case .last7Days:
-            matching = entries.filter { $0.startedAt >= sevenDaysAgo }
+            rangeMatching = entries.filter { $0.startedAt >= sevenDaysAgo && $0.startedAt < startOfTomorrow }
         case .allTime:
-            matching = entries
+            rangeMatching = entries
         }
 
+        let matching = rangeMatching.filter { selectedKindFilter.matches($0.kind) }
         filteredEntries = matching
 
         var grouped: [Date: [BiteLogEntry]] = [:]
+        var biteByOffset = Array(repeating: 0, count: 24)
+        var tooCloseByOffset = Array(repeating: 0, count: 24)
+
         for entry in matching {
-            let day = calendar.startOfDay(for: entry.startedAt)
-            grouped[day, default: []].append(entry)
+            let logicalDay = Self.startOfLogicalDay(for: entry.startedAt, calendar: calendar)
+            grouped[logicalDay, default: []].append(entry)
+
+            let offset = Self.timelineHourOffset(for: entry.startedAt, calendar: calendar)
+            switch entry.kind {
+            case .handBiting:
+                biteByOffset[offset] += 1
+            case .tooClose:
+                tooCloseByOffset[offset] += 1
+            }
         }
 
         filteredSections = grouped
             .map { BiteDaySection(id: $0.key, entries: $0.value) }
             .sorted { $0.id > $1.id }
+
+        hourlyTimeline = (0..<24).map { offset in
+            BiteHourlyBucket(
+                id: offset,
+                hour: (Self.dayStartHour + offset) % 24,
+                handBitingCount: biteByOffset[offset],
+                tooCloseCount: tooCloseByOffset[offset]
+            )
+        }
     }
 }
