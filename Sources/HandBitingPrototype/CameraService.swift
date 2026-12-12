@@ -15,6 +15,7 @@ final class CameraService: NSObject, ObservableObject {
     @Published private(set) var systemContext: SystemContextSnapshot = .initial
     @Published private(set) var currentTargetFPS: Double = CameraService.idleProcessingFPS
     @Published var behaviorTuning: BehaviorTuning = .default
+    @Published private(set) var appliedBehaviorTuning: BehaviorTuning = .default
     let visionOrientation: CGImagePropertyOrientation = .up
     @Published var isPreviewMirrored: Bool = true
     @Published var isSoundEnabled: Bool {
@@ -158,6 +159,7 @@ final class CameraService: NSObject, ObservableObject {
 
     func applyBehaviorTuning() {
         behaviorEngine.tuning = behaviorTuning
+        appliedBehaviorTuning = behaviorTuning
         behaviorEngine.reset()
         behaviorSnapshot = .initial
         stopAlerting()

@@ -296,7 +296,11 @@ private struct StatisticsPanelView: View {
             VStack(alignment: .leading, spacing: 12) {
                 todayCard
                 sessionCard
-                detectionCard
+                DetectionTelemetryCard(
+                    result: cameraService.detectionResult,
+                    snapshot: cameraService.behaviorSnapshot,
+                    tuning: cameraService.appliedBehaviorTuning
+                )
                 eatingCard
             }
             .padding(12)
@@ -356,54 +360,6 @@ private struct StatisticsPanelView: View {
         }
     }
 
-    private var detectionCard: some View {
-        PanelSectionCard(title: "Detection Telemetry") {
-            StatRow(label: "State", value: stateDisplayLabel)
-            StatRow(
-                label: "Alerting",
-                value: cameraService.isAlerting ? "Yes" : "No",
-                valueColor: cameraService.isAlerting ? .red : .primary
-            )
-            StatRow(
-                label: "Face visible",
-                value: cameraService.detectionResult.faceBoundingBox == nil ? "No" : "Yes"
-            )
-            StatRow(
-                label: "Face scale",
-                value: String(
-                    format: "%.2f (smooth %.2f)",
-                    cameraService.detectionResult.faceScale,
-                    cameraService.behaviorSnapshot.smoothedFaceScale
-                )
-            )
-            StatRow(
-                label: "Too close",
-                value: "\(cameraService.behaviorSnapshot.isTooClose ? "Yes" : "No") (\(cameraService.behaviorSnapshot.framesTooClose)f)",
-                valueColor: cameraService.behaviorSnapshot.isTooClose ? .blue : .primary
-            )
-            StatRow(
-                label: "Proximity",
-                value: String(
-                    format: "%.2f (smooth %.2f)",
-                    cameraService.detectionResult.handNearMouthScore,
-                    cameraService.behaviorSnapshot.smoothedScore
-                )
-            )
-            StatRow(
-                label: "Nearest hand",
-                value: cameraService.detectionResult.nearestHandDistance.map { String(format: "%.3f", $0) } ?? "—"
-            )
-            StatRow(
-                label: "Landmarks",
-                value: "\(cameraService.detectionResult.mouthPoints.count) mouth · \(cameraService.detectionResult.handPoints.count) hand"
-            )
-            StatRow(
-                label: "Frames (N/C/Clr)",
-                value: "\(cameraService.behaviorSnapshot.framesNearMouth) / \(cameraService.behaviorSnapshot.framesInContact) / \(cameraService.behaviorSnapshot.framesClear)"
-            )
-        }
-    }
-
     private var eatingCard: some View {
         PanelSectionCard(title: "Eating Detection") {
             StatRow(label: "Suppressed", value: eatingSuppressionSummary)
@@ -413,17 +369,6 @@ private struct StatisticsPanelView: View {
                     : cameraService.detectionResult.eatingConfidence
                 StatRow(label: "Last match", value: String(format: "%@ (%.2f)", label, confidence))
             }
-        }
-    }
-
-    private var stateDisplayLabel: String {
-        switch cameraService.behaviorSnapshot.state {
-        case .idle:
-            return "Idle"
-        case .nearMouth:
-            return "Near Mouth"
-        case .likelyContact:
-            return "Likely Contact"
         }
     }
 
@@ -592,7 +537,7 @@ private struct SettingsPanelView: View {
     }
 }
 
-private struct PanelSectionCard<Content: View>: View {
+struct PanelSectionCard<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
@@ -631,7 +576,7 @@ private struct MetricTileView: View {
     }
 }
 
-private struct StatRow: View {
+struct StatRow: View {
     let label: String
     let value: String
     var valueColor: Color = .primary
