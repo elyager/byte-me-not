@@ -1,4 +1,5 @@
 import AppKit
+import ByteMeNotCore
 import SwiftUI
 
 private enum SidePanelTab: String, CaseIterable, Identifiable {
@@ -210,7 +211,8 @@ private struct StateBadgeView: View {
     private var label: String {
         if snapshot.isEatingSuppressed {
             let remaining = max(1, Int(ceil(snapshot.eatingCooldownRemaining)))
-            return "Eating (\(remaining)s)"
+            let prefix = snapshot.lastSuppressedAction == .neutralPose ? "Neutral Pose" : "Eating"
+            return "\(prefix) (\(remaining)s)"
         }
         if isAlerting {
             switch snapshot.activeAlertReason {
@@ -361,8 +363,16 @@ private struct StatisticsPanelView: View {
     }
 
     private var eatingCard: some View {
-        PanelSectionCard(title: "Eating Detection") {
+        PanelSectionCard(title: "Action Classifier (Stage 2)") {
             StatRow(label: "Suppressed", value: eatingSuppressionSummary)
+            if let backend = cameraService.detectionResult.classifierBackend {
+                let latency = cameraService.detectionResult.classifierLatencyMs
+                    .map { String(format: " (%.1f ms)", $0) } ?? ""
+                StatRow(label: "Backend", value: "\(backend)\(latency)")
+            }
+            if cameraService.detectionResult.eatingClassificationRan {
+                StatRow(label: "Action", value: cameraService.detectionResult.mouthAction.displayName)
+            }
             if let label = cameraService.behaviorSnapshot.lastEatingLabel ?? cameraService.detectionResult.eatingLabel {
                 let confidence = cameraService.behaviorSnapshot.lastEatingLabel != nil
                     ? cameraService.behaviorSnapshot.lastEatingConfidence
@@ -494,10 +504,16 @@ private struct SettingsPanelView: View {
                         .opacity(cameraService.behaviorTuning.tooCloseEnabled ? 1.0 : 0.45)
                     }
 
-                    PanelSectionCard(title: "Eating Exclusion") {
-                        Toggle("Exclude eating", isOn: $cameraService.behaviorTuning.eatingExclusionEnabled)
+                    PanelSectionCard(title: "Stage 2 Action Classifier") {
+                        Toggle("Suppress non-biting actions", isOn: $cameraService.behaviorTuning.eatingExclusionEnabled)
 
                         VStack(alignment: .leading, spacing: 8) {
+                            Picker("Classifier backend", selection: $cameraService.behaviorTuning.classifierMode) {
+                                ForEach(MouthActionClassifierMode.allCases) { mode in
+                                    Text(mode.rawValue).tag(mode)
+                                }
+                            }
+                            Toggle("Suppress neutral chin-rest & glasses poses", isOn: $cameraService.behaviorTuning.neutralPoseExclusionEnabled)
                             TuningSliderRow(
                                 title: "Confidence threshold",
                                 value: $cameraService.behaviorTuning.eatingConfidenceThreshold,
@@ -506,10 +522,17 @@ private struct SettingsPanelView: View {
                                 format: "%.2f"
                             )
                             TuningSliderRow(
-                                title: "Cooldown (s)",
+                                title: "Eating cooldown (s)",
                                 value: $cameraService.behaviorTuning.eatingCooldownSeconds,
                                 range: 5...120,
                                 step: 5,
+                                format: "%.0f"
+                            )
+                            TuningSliderRow(
+                                title: "Neutral cooldown (s)",
+                                value: $cameraService.behaviorTuning.neutralPoseCooldownSeconds,
+                                range: 1...30,
+                                step: 1,
                                 format: "%.0f"
                             )
                         }

@@ -1,5 +1,6 @@
 import AppKit
 @preconcurrency import AVFoundation
+import ByteMeNotCore
 import Combine
 import Foundation
 import os
@@ -58,13 +59,19 @@ final class CameraService: NSObject, ObservableObject {
     private nonisolated let frameThrottleLock = OSAllocatedUnfairLock(initialState: FrameThrottleState(
         targetInterval: 1.0 / CameraService.idleProcessingFPS,
         lastProcessedTimestamp: 0,
-        eatingExclusionEnabled: BehaviorTuning.default.eatingExclusionEnabled
+        eatingExclusionEnabled: BehaviorTuning.default.eatingExclusionEnabled,
+        neutralPoseExclusionEnabled: BehaviorTuning.default.neutralPoseExclusionEnabled,
+        classifierMode: BehaviorTuning.default.classifierMode,
+        eatingConfidenceThreshold: BehaviorTuning.default.eatingConfidenceThreshold
     ))
 
     private struct FrameThrottleState: Sendable {
         var targetInterval: CFTimeInterval
         var lastProcessedTimestamp: CFTimeInterval
         var eatingExclusionEnabled: Bool
+        var neutralPoseExclusionEnabled: Bool
+        var classifierMode: MouthActionClassifierMode
+        var eatingConfidenceThreshold: Double
     }
 
     private nonisolated(unsafe) var isConfigured = false
@@ -174,8 +181,13 @@ final class CameraService: NSObject, ObservableObject {
         behaviorSnapshot = .initial
         stopAlerting()
         setProcessingFPS(Self.idleProcessingFPS)
-        let eatingEnabled = behaviorTuning.eatingExclusionEnabled
-        frameThrottleLock.withLock { $0.eatingExclusionEnabled = eatingEnabled }
+        let tuning = behaviorTuning
+        frameThrottleLock.withLock {
+            $0.eatingExclusionEnabled = tuning.eatingExclusionEnabled
+            $0.neutralPoseExclusionEnabled = tuning.neutralPoseExclusionEnabled
+            $0.classifierMode = tuning.classifierMode
+            $0.eatingConfidenceThreshold = tuning.eatingConfidenceThreshold
+        }
     }
 
     func setPreviewMirrored(_ mirrored: Bool) {
@@ -408,7 +420,8 @@ final class CameraService: NSObject, ObservableObject {
 
         if snapshot.isEatingSuppressed {
             let remainingSeconds = max(1, Int(ceil(snapshot.eatingCooldownRemaining)))
-            statusText = "Monitoring (Eating · \(remainingSeconds)s)"
+            let prefix = snapshot.lastSuppressedAction == .neutralPose ? "Neutral" : "Eating"
+            statusText = "Monitoring (\(prefix) · \(remainingSeconds)s)"
         } else {
             statusText = monitoringSnapshot.isExtended ? "Monitoring (Extended)" : "Monitoring"
         }
@@ -444,20 +457,35 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         let timestamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
-        let (shouldProcess, checkForEating) = frameThrottleLock.withLock { state -> (Bool, Bool) in
+        let throttle = frameThrottleLock.withLock { state -> (
+            shouldProcess: Bool,
+            checkForEating: Bool,
+            includeNeutralPose: Bool,
+            mode: MouthActionClassifierMode,
+            threshold: Double
+        ) in
             if state.lastProcessedTimestamp == 0 || (timestamp - state.lastProcessedTimestamp) >= state.targetInterval {
                 state.lastProcessedTimestamp = timestamp
-                return (true, state.eatingExclusionEnabled)
+                return (
+                    true,
+                    state.eatingExclusionEnabled,
+                    state.neutralPoseExclusionEnabled,
+                    state.classifierMode,
+                    state.eatingConfidenceThreshold
+                )
             }
-            return (false, false)
+            return (false, false, false, .auto, 0.25)
         }
 
-        guard shouldProcess else { return }
+        guard throttle.shouldProcess else { return }
 
         let result = visionProcessor.process(
             sampleBuffer: sampleBuffer,
             orientation: visionOrientation,
-            checkForEating: checkForEating
+            checkForEating: throttle.checkForEating,
+            includeNeutralPose: throttle.includeNeutralPose,
+            classifierMode: throttle.mode,
+            confidenceThreshold: throttle.threshold
         )
 
         Task { @MainActor [weak self] in
