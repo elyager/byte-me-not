@@ -1,35 +1,37 @@
 import CoreGraphics
 import Foundation
 
-enum BehaviorState: String, Sendable {
+public enum BehaviorState: String, Sendable {
     case idle
     case nearMouth
     case likelyContact
 }
 
-enum AlertReason: String, Equatable, Sendable {
+public enum AlertReason: String, Equatable, Sendable {
     case handBiting
     case tooClose
     case handBitingAndTooClose
 }
 
-struct BehaviorSnapshot: Sendable {
-    var state: BehaviorState
-    var smoothedScore: Double
-    var framesNearMouth: Int
-    var framesInContact: Int
-    var framesClear: Int
-    var smoothedFaceScale: Double
-    var framesTooClose: Int
-    var framesTooCloseClear: Int
-    var isTooClose: Bool
-    var isEatingSuppressed: Bool
-    var eatingCooldownRemaining: Double
-    var lastEatingLabel: String?
-    var lastEatingConfidence: Double
-    var lastTransitionTimestamp: CFTimeInterval
+public struct BehaviorSnapshot: Sendable {
+    public var state: BehaviorState
+    public var smoothedScore: Double
+    public var framesNearMouth: Int
+    public var framesInContact: Int
+    public var framesClear: Int
+    public var smoothedFaceScale: Double
+    public var framesTooClose: Int
+    public var framesTooCloseClear: Int
+    public var isTooClose: Bool
+    public var isEatingSuppressed: Bool
+    public var eatingCooldownRemaining: Double
+    public var lastEatingLabel: String?
+    public var lastEatingConfidence: Double
+    public var lastSuppressedAction: MouthAction
+    public var consecutiveSuppressFrames: Int
+    public var lastTransitionTimestamp: CFTimeInterval
 
-    var activeAlertReason: AlertReason? {
+    public var activeAlertReason: AlertReason? {
         switch (state == .likelyContact, isTooClose) {
         case (true, true):
             return .handBitingAndTooClose
@@ -42,7 +44,43 @@ struct BehaviorSnapshot: Sendable {
         }
     }
 
-    static let initial = BehaviorSnapshot(
+    public init(
+        state: BehaviorState,
+        smoothedScore: Double,
+        framesNearMouth: Int,
+        framesInContact: Int,
+        framesClear: Int,
+        smoothedFaceScale: Double,
+        framesTooClose: Int,
+        framesTooCloseClear: Int,
+        isTooClose: Bool,
+        isEatingSuppressed: Bool,
+        eatingCooldownRemaining: Double,
+        lastEatingLabel: String?,
+        lastEatingConfidence: Double,
+        lastSuppressedAction: MouthAction = .unknown,
+        consecutiveSuppressFrames: Int = 0,
+        lastTransitionTimestamp: CFTimeInterval
+    ) {
+        self.state = state
+        self.smoothedScore = smoothedScore
+        self.framesNearMouth = framesNearMouth
+        self.framesInContact = framesInContact
+        self.framesClear = framesClear
+        self.smoothedFaceScale = smoothedFaceScale
+        self.framesTooClose = framesTooClose
+        self.framesTooCloseClear = framesTooCloseClear
+        self.isTooClose = isTooClose
+        self.isEatingSuppressed = isEatingSuppressed
+        self.eatingCooldownRemaining = eatingCooldownRemaining
+        self.lastEatingLabel = lastEatingLabel
+        self.lastEatingConfidence = lastEatingConfidence
+        self.lastSuppressedAction = lastSuppressedAction
+        self.consecutiveSuppressFrames = consecutiveSuppressFrames
+        self.lastTransitionTimestamp = lastTransitionTimestamp
+    }
+
+    public static let initial = BehaviorSnapshot(
         state: .idle,
         smoothedScore: 0,
         framesNearMouth: 0,
@@ -56,41 +94,53 @@ struct BehaviorSnapshot: Sendable {
         eatingCooldownRemaining: 0,
         lastEatingLabel: nil,
         lastEatingConfidence: 0,
+        lastSuppressedAction: .unknown,
+        consecutiveSuppressFrames: 0,
         lastTransitionTimestamp: 0
     )
 }
 
-struct BehaviorTuning: Sendable {
-    var nearThreshold: Double = 0.45
-    var contactThreshold: Double = 0.62
-    var clearThreshold: Double = 0.30
-    var alpha: Double = 0.35
-    var nearFramesRequired: Int = 4
-    var contactFramesRequired: Int = 18
-    var clearFramesRequired: Int = 5
-    var tooCloseEnabled: Bool = true
-    var tooCloseThreshold: Double = 0.50
-    var tooCloseClearThreshold: Double = 0.44
-    var tooCloseFramesRequired: Int = 12
-    var tooCloseClearFramesRequired: Int = 5
-    var eatingExclusionEnabled: Bool = true
-    var eatingConfidenceThreshold: Double = 0.25
-    var eatingCooldownSeconds: Double = 30.0
+public struct BehaviorTuning: Sendable {
+    public var nearThreshold: Double = 0.45
+    public var contactThreshold: Double = 0.62
+    public var clearThreshold: Double = 0.30
+    public var alpha: Double = 0.35
+    public var nearFramesRequired: Int = 4
+    public var contactFramesRequired: Int = 18
+    public var clearFramesRequired: Int = 5
+    public var tooCloseEnabled: Bool = true
+    public var tooCloseThreshold: Double = 0.50
+    public var tooCloseClearThreshold: Double = 0.44
+    public var tooCloseFramesRequired: Int = 12
+    public var tooCloseClearFramesRequired: Int = 5
+    public var eatingExclusionEnabled: Bool = true
+    public var neutralPoseExclusionEnabled: Bool = true
+    public var classifierMode: MouthActionClassifierMode = .auto
+    public var eatingConfidenceThreshold: Double = 0.25
+    public var eatingCooldownSeconds: Double = 30.0
+    public var neutralPoseCooldownSeconds: Double = 4.0
+    public var actionSuppressionFramesRequired: Int = 1
 
-    static let `default` = BehaviorTuning()
+    public init() {}
+
+    public static let `default` = BehaviorTuning()
 }
 
-final class BehaviorEngine {
-    private(set) var snapshot: BehaviorSnapshot = .initial
-    var tuning: BehaviorTuning = .default
+public final class BehaviorEngine {
+    public private(set) var snapshot: BehaviorSnapshot = .initial
+    public var tuning: BehaviorTuning = .default
     private var eatingSuppressedUntil: CFTimeInterval = 0
 
-    func reset() {
+    public init(tuning: BehaviorTuning = .default) {
+        self.tuning = tuning
+    }
+
+    public func reset() {
         snapshot = .initial
         eatingSuppressedUntil = 0
     }
 
-    func process(_ result: DetectionResult) -> BehaviorSnapshot {
+    public func process(_ result: DetectionResult) -> BehaviorSnapshot {
         let rawScore = normalizedScore(from: result)
         let previous = snapshot.smoothedScore
         let alpha = tuning.alpha
@@ -107,11 +157,37 @@ final class BehaviorEngine {
         next.smoothedFaceScale = smoothedFaceScale
 
         if tuning.eatingExclusionEnabled {
-            if result.eatingClassificationRan,
-               result.eatingConfidence >= tuning.eatingConfidenceThreshold {
-                eatingSuppressedUntil = max(eatingSuppressedUntil, result.timestamp + tuning.eatingCooldownSeconds)
-                next.lastEatingLabel = result.eatingLabel
-                next.lastEatingConfidence = result.eatingConfidence
+            let inferredAction: MouthAction = {
+                if result.mouthAction != .unknown {
+                    return result.mouthAction
+                }
+                if result.eatingClassificationRan, result.eatingConfidence >= tuning.eatingConfidenceThreshold {
+                    return .eatingOrDrinking
+                }
+                return .unknown
+            }()
+
+            let actionAllowed = inferredAction == .eatingOrDrinking ||
+                (tuning.neutralPoseExclusionEnabled && inferredAction == .neutralPose)
+            let meetsConfidence = result.eatingClassificationRan &&
+                result.eatingConfidence >= tuning.eatingConfidenceThreshold &&
+                actionAllowed
+
+            if meetsConfidence {
+                next.consecutiveSuppressFrames += 1
+                if next.consecutiveSuppressFrames >= max(1, tuning.actionSuppressionFramesRequired) {
+                    let cooldown = inferredAction == .neutralPose
+                        ? tuning.neutralPoseCooldownSeconds
+                        : tuning.eatingCooldownSeconds
+                    eatingSuppressedUntil = max(eatingSuppressedUntil, result.timestamp + cooldown)
+                    next.lastEatingLabel = result.eatingLabel
+                    next.lastEatingConfidence = result.eatingConfidence
+                    next.lastSuppressedAction = inferredAction
+                }
+            } else if inferredAction == .biting {
+                next.consecutiveSuppressFrames = 0
+            } else {
+                next.consecutiveSuppressFrames = max(0, next.consecutiveSuppressFrames - 1)
             }
 
             let remaining = result.timestamp > 0 ? max(0, eatingSuppressedUntil - result.timestamp) : 0
@@ -120,6 +196,7 @@ final class BehaviorEngine {
             if !next.isEatingSuppressed {
                 next.lastEatingLabel = nil
                 next.lastEatingConfidence = 0
+                next.lastSuppressedAction = .unknown
             }
         } else {
             eatingSuppressedUntil = 0
@@ -127,6 +204,8 @@ final class BehaviorEngine {
             next.eatingCooldownRemaining = 0
             next.lastEatingLabel = nil
             next.lastEatingConfidence = 0
+            next.lastSuppressedAction = .unknown
+            next.consecutiveSuppressFrames = 0
         }
 
         if next.isEatingSuppressed {

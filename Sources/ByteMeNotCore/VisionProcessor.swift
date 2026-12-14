@@ -3,7 +3,7 @@ import CoreGraphics
 import CoreImage
 import Vision
 
-final class VisionProcessor {
+public final class VisionProcessor {
     // Fraction of frame width/height added on each side when retrying face detection
     // on a padded canvas so very close (large / edge-clipped) faces fit Vision's detector scale.
     private static let closeUpPadFraction: CGFloat = 0.75
@@ -12,34 +12,12 @@ final class VisionProcessor {
     // incurs zero extra CPU/Neural Engine overhead.
     private static let eatingCheckProximityThreshold: Double = 0.35
 
-    // Curated subset of VNClassifyImageRequest.supportedIdentifiers() representing food,
-    // drinks, utensils, and tableware.
-    static let eatingIdentifiers: Set<String> = [
-        // General food, drink, utensils & tableware
-        "food", "drink", "utensil", "tableware", "cookware",
-        "cup", "mug", "bottle", "drinking_glass", "straw_drinking", "teapot",
-        "fork", "spoon", "knife", "chopsticks", "plate", "bowl",
-        // Beverages
-        "coffee", "tea_drink", "juice", "soda", "beer", "wine",
-        "red_wine", "white_wine", "sparkling_wine", "wine_bottle", "bubble_tea",
-        // Meals, breads & savory foods
-        "baked_goods", "bread", "white_bread", "bagel", "sandwich", "hamburger",
-        "pizza", "pasta", "rice", "soup", "salad", "taco", "burrito", "sushi",
-        "fries", "popcorn", "cereal", "oatmeal", "yogurt", "cheese", "pierogi",
-        "egg", "fried_egg", "scrambled_eggs", "meat", "steak", "fried_chicken",
-        "grilled_chicken", "meatball", "seafood", "shellfish_prepared",
-        // Fruits & vegetables
-        "fruit", "apple", "banana", "berry", "blackberry", "blueberry",
-        "citrus_fruit", "coconut", "cranberry", "grape", "grapefruit", "oranges",
-        "passionfruit", "pineapple", "raspberry", "starfruit", "strawberry",
-        "watermelon", "vegetable", "eggplant", "pepper_veggie", "radish",
-        // Sweets, pastries & snacks
-        "dessert", "cake", "cake_regular", "birthday_cake", "cheesecake",
-        "cookie", "cupcake", "donut", "frozen_dessert", "fruitcake",
-        "gingerbread", "ice_cream", "muffin", "pancake", "pastry", "pie",
-        "waffle", "candy", "candy_cane", "candy_other", "chocolate",
-        "chocolate_chip", "nut", "peanut", "chestnut"
-    ]
+    private let visionClassifier = VisionZeroShotActionClassifier()
+    private let coreMLClassifier: CoreMLMouthActionClassifier
+
+    public init(coreMLModelURL: URL? = nil) {
+        self.coreMLClassifier = CoreMLMouthActionClassifier(modelURL: coreMLModelURL)
+    }
 
     // Reused across frames on the serial visionQueue to avoid per-frame allocations.
     private let faceRectRequest: VNDetectFaceRectanglesRequest = {
@@ -53,12 +31,14 @@ final class VisionProcessor {
         request.maximumHandCount = 2
         return request
     }()
-    private let classifyRequest = VNClassifyImageRequest()
 
-    func process(
+    public func process(
         sampleBuffer: CMSampleBuffer,
         orientation: CGImagePropertyOrientation,
-        checkForEating: Bool = true
+        checkForEating: Bool = true,
+        includeNeutralPose: Bool = true,
+        classifierMode: MouthActionClassifierMode = .auto,
+        confidenceThreshold: Double = 0.25
     ) -> DetectionResult {
         autoreleasepool {
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
@@ -100,11 +80,8 @@ final class VisionProcessor {
             let faceScale = Double(max(detectedFace.boundingBox.width, detectedFace.boundingBox.height))
             let score = proximityScore(nearestDistance: nearestDistance, faceBoundingBox: detectedFace.boundingBox)
 
-            // 3. Gated food/drink/utensil classification on a mouth+hand ROI only when hand approaches mouth.
-            var eatingClassificationRan = false
-            var eatingConfidence: Double = 0
-            var eatingLabel: String?
-            var eatingROI: CGRect?
+            // 3. Gated Stage-2 classifier on mouth+hand ROI only when hand approaches mouth.
+            var classification = MouthActionClassification.notRun
 
             if checkForEating,
                score >= Self.eatingCheckProximityThreshold,
@@ -115,11 +92,21 @@ final class VisionProcessor {
                     handPoint: nearestHand,
                     faceScale: CGFloat(faceScale)
                 )
-                eatingROI = roi
-                let classification = classifyEating(using: handler, regionOfInterest: roi)
-                eatingClassificationRan = classification.ran
-                eatingConfidence = classification.confidence
-                eatingLabel = classification.label
+                let context = MouthActionContext(
+                    faceBoundingBox: detectedFace.boundingBox,
+                    mouthCenter: mouthCenter,
+                    handPoints: handPoints,
+                    nearestHandPoint: nearestHand,
+                    handNearMouthScore: score
+                )
+                classification = runStage2Classifier(
+                    using: handler,
+                    context: context,
+                    regionOfInterest: roi,
+                    includeNeutralPose: includeNeutralPose,
+                    mode: classifierMode,
+                    threshold: confidenceThreshold
+                )
             }
 
             return DetectionResult(
@@ -131,11 +118,62 @@ final class VisionProcessor {
                 nearestHandPoint: nearestHand,
                 nearestHandDistance: nearestDistance,
                 handNearMouthScore: score,
-                eatingClassificationRan: eatingClassificationRan,
-                eatingConfidence: eatingConfidence,
-                eatingLabel: eatingLabel,
-                eatingRegionOfInterest: eatingROI,
+                eatingClassificationRan: classification.ran,
+                eatingConfidence: classification.confidence,
+                eatingLabel: classification.label,
+                eatingRegionOfInterest: classification.regionOfInterest,
+                mouthAction: classification.action,
+                classifierBackend: classification.ran ? classification.backend : nil,
+                classifierLatencyMs: classification.ran ? classification.latencyMs : nil,
                 timestamp: timestamp
+            )
+        }
+    }
+
+    private func runStage2Classifier(
+        using handler: VNImageRequestHandler,
+        context: MouthActionContext,
+        regionOfInterest: CGRect,
+        includeNeutralPose: Bool,
+        mode: MouthActionClassifierMode,
+        threshold: Double
+    ) -> MouthActionClassification {
+        switch mode {
+        case .visionZeroShot:
+            return visionClassifier.classify(
+                handler: handler,
+                context: context,
+                regionOfInterest: regionOfInterest,
+                includeNeutralPose: includeNeutralPose,
+                threshold: threshold
+            )
+        case .coreMLOnly:
+            return coreMLClassifier.classify(
+                handler: handler,
+                context: context,
+                regionOfInterest: regionOfInterest,
+                includeNeutralPose: includeNeutralPose,
+                threshold: threshold
+            )
+        case .auto:
+            if coreMLClassifier.isAvailable {
+                let mlResult = coreMLClassifier.classify(
+                    handler: handler,
+                    context: context,
+                    regionOfInterest: regionOfInterest,
+                    includeNeutralPose: includeNeutralPose,
+                    threshold: threshold
+                )
+                if mlResult.ran, mlResult.action != .unknown {
+                    return mlResult
+                }
+            }
+            return visionClassifier.classify(
+                handler: handler,
+                context: context,
+                regionOfInterest: regionOfInterest,
+                includeNeutralPose: includeNeutralPose,
+                threshold: threshold
             )
         }
     }
@@ -287,34 +325,6 @@ final class VisionProcessor {
         let clampedY = min(max(0, midY - height * 0.5), 1 - height)
 
         return CGRect(x: clampedX, y: clampedY, width: width, height: height)
-    }
-
-    private func classifyEating(
-        using handler: VNImageRequestHandler,
-        regionOfInterest: CGRect
-    ) -> (ran: Bool, confidence: Double, label: String?) {
-        classifyRequest.regionOfInterest = regionOfInterest
-        do {
-            try handler.perform([classifyRequest])
-        } catch {
-            return (ran: false, confidence: 0, label: nil)
-        }
-
-        guard let observations = classifyRequest.results else {
-            return (ran: true, confidence: 0, label: nil)
-        }
-
-        var bestConfidence: Double = 0
-        var bestLabel: String?
-        for observation in observations {
-            let confidence = Double(observation.confidence)
-            guard confidence > bestConfidence else { continue }
-            if Self.eatingIdentifiers.contains(observation.identifier) {
-                bestConfidence = confidence
-                bestLabel = observation.identifier
-            }
-        }
-        return (ran: true, confidence: bestConfidence, label: bestLabel)
     }
 
     private func mouthPoints(for face: VNFaceObservation) -> [CGPoint] {

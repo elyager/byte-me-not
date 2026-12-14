@@ -16,12 +16,14 @@ build:
 	xcodebuild -skipPackagePluginValidation -skipMacroValidation -scheme $(EXECUTABLE) -configuration Release -destination 'platform=macOS' -derivedDataPath .build/xcode -clonedSourcePackagesDirPath .build/xcode-packages $(RELEASE_SETTINGS) $(LOCAL_SIGNING) build
 	mkdir -p $(BUILDDIR)
 	cp $(XCODE_PRODUCTS)/$(EXECUTABLE) $(BUILDDIR)/$(EXECUTABLE)
+	cp -R $(XCODE_PRODUCTS)/*.bundle $(BUILDDIR)/ 2>/dev/null || true
 
 bundle: build
 	rm -rf "$(BUNDLE)"
 	mkdir -p "$(BUNDLE)/Contents/MacOS" "$(BUNDLE)/Contents/Resources" "$(BUNDLE)/Contents/Frameworks"
 	cp "$(BUILDDIR)/$(EXECUTABLE)" "$(BUNDLE)/Contents/MacOS/$(EXECUTABLE)"
 	cp Resources/Info.plist "$(BUNDLE)/Contents/Info.plist"
+	cp -R "$(BUILDDIR)"/*.bundle "$(BUNDLE)/Contents/Resources/" 2>/dev/null || true
 	ditto "$(SPARKLE_FRAMEWORK)" "$(BUNDLE)/Contents/Frameworks/Sparkle.framework"
 	install_name_tool -add_rpath @executable_path/../Frameworks "$(BUNDLE)/Contents/MacOS/$(EXECUTABLE)" 2>/dev/null || true
 	codesign --force --timestamp=none --entitlements Resources/ByteMeNot.entitlements --sign "$(SIGNING_IDENTITY)" "$(BUNDLE)"

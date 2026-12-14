@@ -1,4 +1,5 @@
 import AVFoundation
+import ByteMeNotCore
 import SwiftUI
 
 struct CameraPreviewView: NSViewRepresentable {

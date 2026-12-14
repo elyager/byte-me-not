@@ -1,15 +1,45 @@
 import AppKit
+import ByteMeNotCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum HistoryWindowTab: String, CaseIterable, Identifiable {
+    case log = "Activity Log"
+    case analytics = "Trends & Streaks"
+
+    var id: String { rawValue }
+}
+
 struct BiteHistoryView: View {
     @Bindable var store: BiteLogStore
+    @State private var selectedTab: HistoryWindowTab = .log
     @State private var isConfirmingClear = false
     @State private var exportError: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            BiteHistoryHeaderView(
+            HStack {
+                Picker("View", selection: $selectedTab) {
+                    ForEach(HistoryWindowTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 280)
+
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            if selectedTab == .analytics {
+                AnalyticsDashboardView(entries: store.entries)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                BiteHistoryHeaderView(
                 todayCount: store.todayCount,
                 todayBiteCount: store.todayBiteCount,
                 todayTooCloseCount: store.todayTooCloseCount,
@@ -65,6 +95,7 @@ struct BiteHistoryView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
+                }
             }
 
             Divider()
@@ -89,7 +120,7 @@ struct BiteHistoryView: View {
             }
             .padding(12)
         }
-        .frame(minWidth: 560, minHeight: 540)
+        .frame(minWidth: 620, minHeight: 580)
         .onAppear {
             store.refreshDateBuckets()
         }
