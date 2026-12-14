@@ -162,7 +162,7 @@ public enum BiteHistoryFilter: String, CaseIterable, Identifiable, Sendable {
 public final class BiteLogStore {
     /// Logical days run from 7:00 AM to 7:00 AM the next morning.
     /// Early-morning events (12:00 AM – 6:59 AM) count toward the previous day.
-    public static let dayStartHour = 7
+    nonisolated public static let dayStartHour = 7
 
     public let logFileURL: URL
 
@@ -231,7 +231,7 @@ public final class BiteLogStore {
 
     /// Returns the 7:00 AM start timestamp of the logical day containing `date`.
     /// For times before 7:00 AM (00:00–06:59), returns 7:00 AM of the previous calendar day.
-    public static func startOfLogicalDay(for date: Date, calendar: Calendar = .current) -> Date {
+    nonisolated public static func startOfLogicalDay(for date: Date, calendar: Calendar = .current) -> Date {
         let midnight = calendar.startOfDay(for: date)
         let boundaryToday = calendar.date(bySettingHour: dayStartHour, minute: 0, second: 0, of: midnight)
             ?? midnight.addingTimeInterval(TimeInterval(dayStartHour * 3600))
@@ -245,7 +245,7 @@ public final class BiteLogStore {
     }
 
     /// Returns the logical day start offset by `days` calendar days from `logicalDayStart`, anchored at 7:00 AM.
-    public static func addingLogicalDays(_ days: Int, to logicalDayStart: Date, calendar: Calendar = .current) -> Date {
+    nonisolated public static func addingLogicalDays(_ days: Int, to logicalDayStart: Date, calendar: Calendar = .current) -> Date {
         let anchorMidnight = calendar.startOfDay(for: logicalDayStart)
         let targetMidnight = calendar.date(byAdding: .day, value: days, to: anchorMidnight) ?? anchorMidnight
         return calendar.date(bySettingHour: dayStartHour, minute: 0, second: 0, of: targetMidnight)
@@ -253,7 +253,7 @@ public final class BiteLogStore {
     }
 
     /// Returns the 0...23 bucket offset within a 7 AM – 7 AM logical day.
-    public static func timelineHourOffset(for date: Date, calendar: Calendar = .current) -> Int {
+    nonisolated public static func timelineHourOffset(for date: Date, calendar: Calendar = .current) -> Int {
         let hour = calendar.component(.hour, from: date)
         return (hour - dayStartHour + 24) % 24
     }
