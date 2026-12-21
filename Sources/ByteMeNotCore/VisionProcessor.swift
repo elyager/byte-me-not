@@ -8,9 +8,18 @@ public final class VisionProcessor {
     // on a padded canvas so very close (large / edge-clipped) faces fit Vision's detector scale.
     private static let closeUpPadFraction: CGFloat = 0.75
 
-    // Only run image classification when the hand is approaching the mouth so idle monitoring
-    // incurs zero extra CPU/Neural Engine overhead.
-    private static let eatingCheckProximityThreshold: Double = 0.35
+    // Minimum Vision joint confidence for hand landmarks; kept low enough to retain
+    // partially occluded or motion-blurred hands near the mouth while BehaviorEngine
+    // smoothing + frame hold filter single-frame noise.
+    public static let handJointConfidenceThreshold: VNConfidence = 0.15
+
+    public static func proximityReferenceRadius(forFaceScale faceScale: CGFloat) -> CGFloat {
+        max(0.10, faceScale * 0.45)
+    }
+
+    // Only run image classification when the hand is near the mouth so idle monitoring
+    // and distant hand movements incur zero extra CPU/Neural Engine overhead or false triggers.
+    private static let eatingCheckProximityThreshold: Double = 0.45
 
     private let visionClassifier = VisionZeroShotActionClassifier()
     private let coreMLClassifier: CoreMLMouthActionClassifier
@@ -38,7 +47,7 @@ public final class VisionProcessor {
         checkForEating: Bool = true,
         includeNeutralPose: Bool = true,
         classifierMode: MouthActionClassifierMode = .auto,
-        confidenceThreshold: Double = 0.25
+        confidenceThreshold: Double = 0.45
     ) -> DetectionResult {
         autoreleasepool {
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
@@ -315,11 +324,11 @@ public final class VisionProcessor {
         let midX = (mouthCenter.x + handPoint.x) * 0.5
         let midY = ((mouthCenter.y + handPoint.y) * 0.5) - (faceScale * 0.12)
 
-        let spanX = abs(mouthCenter.x - handPoint.x) + (faceScale * 0.5)
-        let spanY = abs(mouthCenter.y - handPoint.y) + (faceScale * 0.5)
-        let baseSide = max(0.35, faceScale * 1.35)
-        let width = min(0.85, max(baseSide, spanX))
-        let height = min(0.85, max(baseSide, spanY))
+        let spanX = abs(mouthCenter.x - handPoint.x) + (faceScale * 0.35)
+        let spanY = abs(mouthCenter.y - handPoint.y) + (faceScale * 0.35)
+        let baseSide = max(0.25, faceScale * 0.85)
+        let width = min(0.60, max(baseSide, spanX))
+        let height = min(0.60, max(baseSide, spanY))
 
         let clampedX = min(max(0, midX - width * 0.5), 1 - width)
         let clampedY = min(max(0, midY - height * 0.5), 1 - height)
@@ -358,7 +367,7 @@ public final class VisionProcessor {
             }
 
             for joint in fingerJoints {
-                guard let point = recognizedPoints[joint], point.confidence > 0.25 else {
+                guard let point = recognizedPoints[joint], point.confidence > Self.handJointConfidenceThreshold else {
                     continue
                 }
                 points.append(CGPoint(x: point.location.x, y: point.location.y))
@@ -369,7 +378,7 @@ public final class VisionProcessor {
             // are still detected accurately within the tight mouth radius.
             var palmPoints: [CGPoint] = []
             for joint in palmJoints {
-                guard let point = recognizedPoints[joint], point.confidence > 0.25 else {
+                guard let point = recognizedPoints[joint], point.confidence > Self.handJointConfidenceThreshold else {
                     continue
                 }
                 let cgPoint = CGPoint(x: point.location.x, y: point.location.y)
@@ -402,7 +411,7 @@ public final class VisionProcessor {
     private func proximityScore(nearestDistance: CGFloat?, faceBoundingBox: CGRect) -> Double {
         guard let nearestDistance else { return 0 }
         let faceScale = max(faceBoundingBox.width, faceBoundingBox.height)
-        let referenceRadius = max(0.10, faceScale * 0.45)
+        let referenceRadius = Self.proximityReferenceRadius(forFaceScale: faceScale)
         let clamped = max(0, min(1, 1 - (nearestDistance / referenceRadius)))
         return Double(clamped)
     }

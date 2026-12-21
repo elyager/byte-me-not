@@ -131,7 +131,8 @@ final class PreviewContainerView: NSView {
         mouthCenterLayer.path = singlePointPath(for: result.mouthCenter, radius: 10).cgPath
         nearestHandLayer.path = singlePointPath(for: result.nearestHandPoint, radius: 12).cgPath
         connectorLayer.path = connectorPath(mouthCenter: result.mouthCenter, handPoint: result.nearestHandPoint).cgPath
-        mouthZoneLayer.path = mouthZonePath(center: result.mouthCenter, radius: 0.12).cgPath
+        let mouthZoneRadius = VisionProcessor.proximityReferenceRadius(forFaceScale: CGFloat(result.faceScale))
+        mouthZoneLayer.path = mouthZonePath(center: result.mouthCenter, radius: mouthZoneRadius).cgPath
 
         let eatingROIPath = NSBezierPath()
         if let roi = result.eatingRegionOfInterest {
@@ -143,9 +144,10 @@ final class PreviewContainerView: NSView {
     }
 
     /// Converts a Vision normalized point (bottom-left origin, unmirrored capture space)
-    /// directly into the preview layer's coordinate space (handling aspect-fill crop and mirroring).
+    /// into capture device coordinates (top-left origin) and projects it into the preview
+    /// layer's coordinate space (handling aspect-fill crop and mirroring).
     private func project(_ visionPoint: CGPoint) -> CGPoint {
-        let devicePoint = CGPoint(x: visionPoint.x, y: visionPoint.y)
+        let devicePoint = CGPoint(x: visionPoint.x, y: 1 - visionPoint.y)
         return previewLayer.layerPointConverted(fromCaptureDevicePoint: devicePoint)
     }
 
@@ -180,7 +182,8 @@ final class PreviewContainerView: NSView {
         let path = NSBezierPath()
         guard let center else { return path }
         let projectedCenter = project(center)
-        let edge = project(CGPoint(x: min(center.x + radius, 1), y: center.y))
+        let edgeX = center.x > 0.5 ? max(0, center.x - radius) : min(1, center.x + radius)
+        let edge = project(CGPoint(x: edgeX, y: center.y))
         let projectedRadius = abs(edge.x - projectedCenter.x)
         let rect = CGRect(
             x: projectedCenter.x - projectedRadius,

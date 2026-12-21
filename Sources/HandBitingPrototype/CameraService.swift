@@ -432,8 +432,9 @@ final class CameraService: NSObject, ObservableObject {
             snapshot.smoothedFaceScale >= behaviorEngine.tuning.tooCloseClearThreshold ||
             result.faceScale >= behaviorEngine.tuning.tooCloseClearThreshold
         )
+        let isHardEatingSuppressed = snapshot.isEatingSuppressed && snapshot.lastSuppressedAction != .neutralPose
         let shouldEscalate = isApproachingTooClose || (
-            !snapshot.isEatingSuppressed && (snapshot.state != .idle || result.handNearMouthScore >= 0.20)
+            !isHardEatingSuppressed && (snapshot.state != .idle || result.handNearMouthScore >= 0.20)
         )
         let desiredFPS = shouldEscalate ? Self.activeProcessingFPS : Self.idleProcessingFPS
         if currentTargetFPS != desiredFPS {
@@ -474,7 +475,7 @@ extension CameraService: AVCaptureVideoDataOutputSampleBufferDelegate {
                     state.eatingConfidenceThreshold
                 )
             }
-            return (false, false, false, .auto, 0.25)
+            return (false, false, false, .auto, BehaviorTuning.default.eatingConfidenceThreshold)
         }
 
         guard throttle.shouldProcess else { return }

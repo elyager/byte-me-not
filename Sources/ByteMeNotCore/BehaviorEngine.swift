@@ -116,10 +116,10 @@ public struct BehaviorTuning: Sendable {
     public var eatingExclusionEnabled: Bool = true
     public var neutralPoseExclusionEnabled: Bool = true
     public var classifierMode: MouthActionClassifierMode = .auto
-    public var eatingConfidenceThreshold: Double = 0.25
+    public var eatingConfidenceThreshold: Double = 0.45
     public var eatingCooldownSeconds: Double = 30.0
     public var neutralPoseCooldownSeconds: Double = 4.0
-    public var actionSuppressionFramesRequired: Int = 1
+    public var actionSuppressionFramesRequired: Int = 3
 
     public init() {}
 
@@ -161,7 +161,11 @@ public final class BehaviorEngine {
                 if result.mouthAction != .unknown {
                     return result.mouthAction
                 }
-                if result.eatingClassificationRan, result.eatingConfidence >= tuning.eatingConfidenceThreshold {
+                if result.eatingClassificationRan,
+                   result.eatingConfidence >= tuning.eatingConfidenceThreshold {
+                    if let label = result.eatingLabel {
+                        return VisionActionLabelMapper.mapRawLabel(label)
+                    }
                     return .eatingOrDrinking
                 }
                 return .unknown
@@ -173,7 +177,18 @@ public final class BehaviorEngine {
                 result.eatingConfidence >= tuning.eatingConfidenceThreshold &&
                 actionAllowed
 
-            if meetsConfidence {
+            // If neutral-pose suppression (e.g., chin-rest) was active while the hand was rising,
+            // immediately release it once the hand reaches direct lip contact or an explicit biting pose
+            // without neutral/eating evidence.
+            let shouldBreakNeutralSuppression = snapshot.isEatingSuppressed &&
+                snapshot.lastSuppressedAction == .neutralPose &&
+                !meetsConfidence &&
+                (inferredAction == .biting || rawScore >= tuning.contactThreshold)
+
+            if shouldBreakNeutralSuppression {
+                eatingSuppressedUntil = 0
+                next.consecutiveSuppressFrames = 0
+            } else if meetsConfidence {
                 next.consecutiveSuppressFrames += 1
                 if next.consecutiveSuppressFrames >= max(1, tuning.actionSuppressionFramesRequired) {
                     let cooldown = inferredAction == .neutralPose

@@ -9,8 +9,10 @@ struct ClassifierTests {
     func mapsActionIdentifiers() {
         #expect(VisionActionLabelMapper.mapRawLabel("coffee") == .eatingOrDrinking)
         #expect(VisionActionLabelMapper.mapRawLabel("sandwich") == .eatingOrDrinking)
-        #expect(VisionActionLabelMapper.mapRawLabel("eyeglasses") == .neutralPose)
+        #expect(VisionActionLabelMapper.mapRawLabel("adjusting_glasses") == .neutralPose)
         #expect(VisionActionLabelMapper.mapRawLabel("chin-rest") == .neutralPose)
+        #expect(VisionActionLabelMapper.mapRawLabel("eyeglasses") == .unknown)
+        #expect(VisionActionLabelMapper.mapRawLabel("headphones") == .unknown)
         #expect(VisionActionLabelMapper.mapRawLabel("nail_biting") == .biting)
         #expect(VisionActionLabelMapper.mapRawLabel("hand_biting") == .biting)
         #expect(VisionActionLabelMapper.mapRawLabel("keyboard") == .unknown)
@@ -61,7 +63,7 @@ struct ClassifierTests {
         #expect(bitingOutcome.action == .unknown)
     }
 
-    @Test("BehaviorEngine applies distinct cooldowns for eating vs neutral poses and never suppresses biting predictions")
+    @Test("BehaviorEngine requires consecutive frames to suppress and releases neutral pose on direct lip contact")
     func behaviorEngineSuppressionAndCooldowns() {
         let engine = BehaviorEngine()
         engine.tuning.eatingCooldownSeconds = 30
@@ -75,7 +77,7 @@ struct ClassifierTests {
             handPoints: [CGPoint(x: 0.45, y: 0.41)],
             nearestHandPoint: CGPoint(x: 0.45, y: 0.41),
             nearestHandDistance: 0.01,
-            handNearMouthScore: 0.85,
+            handNearMouthScore: 0.55,
             eatingClassificationRan: true,
             eatingConfidence: 0.70,
             eatingLabel: "chin_rest_geometry",
@@ -84,17 +86,30 @@ struct ClassifierTests {
             timestamp: 100
         )
 
-        let suppressed = engine.process(base)
+        // Single transient frame must not immediately lock into suppression.
+        let first = engine.process(base)
+        #expect(first.isEatingSuppressed == false)
+
+        var frame2 = base
+        frame2.timestamp = 100.2
+        #expect(engine.process(frame2).isEatingSuppressed == false)
+
+        var frame3 = base
+        frame3.timestamp = 100.4
+        let suppressed = engine.process(frame3)
         #expect(suppressed.isEatingSuppressed == true)
         #expect(suppressed.lastSuppressedAction == .neutralPose)
         #expect(suppressed.eatingCooldownRemaining == 4.0)
 
-        var bitingFrame = base
-        bitingFrame.timestamp = 105 // past 4s neutral cooldown
-        bitingFrame.mouthAction = .biting
-        bitingFrame.eatingLabel = "nail_biting"
-        let active = engine.process(bitingFrame)
-        #expect(active.isEatingSuppressed == false)
+        // Moving hand directly onto lips without neutral/eating evidence releases neutral suppression immediately.
+        var directContactFrame = base
+        directContactFrame.timestamp = 101.0 // still inside 4s neutral cooldown
+        directContactFrame.handNearMouthScore = 0.85
+        directContactFrame.mouthAction = .unknown
+        directContactFrame.eatingConfidence = 0
+        directContactFrame.eatingLabel = nil
+        let released = engine.process(directContactFrame)
+        #expect(released.isEatingSuppressed == false)
     }
 
     @Test("OfflineClassifierEvaluator checks RFC 0001 pass criteria")

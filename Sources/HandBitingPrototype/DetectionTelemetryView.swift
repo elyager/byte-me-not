@@ -15,6 +15,7 @@ struct DetectionTelemetryCard: View {
                 framesInContact: snapshot.framesInContact,
                 framesClear: snapshot.framesClear,
                 isEatingSuppressed: snapshot.isEatingSuppressed,
+                lastSuppressedAction: snapshot.lastSuppressedAction,
                 nearThreshold: tuning.nearThreshold,
                 contactThreshold: tuning.contactThreshold,
                 contactFramesRequired: tuning.contactFramesRequired,
@@ -64,6 +65,7 @@ private struct HandBitingMeterBlock: View {
     let framesInContact: Int
     let framesClear: Int
     let isEatingSuppressed: Bool
+    let lastSuppressedAction: MouthAction
     let nearThreshold: Double
     let contactThreshold: Double
     let contactFramesRequired: Int
@@ -75,7 +77,7 @@ private struct HandBitingMeterBlock: View {
 
     private var statusLabel: String {
         if isEatingSuppressed {
-            return "Eating"
+            return lastSuppressedAction == .neutralPose ? "Neutral" : "Eating"
         }
         switch state {
         case .likelyContact:

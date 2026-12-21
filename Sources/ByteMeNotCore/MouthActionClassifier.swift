@@ -126,11 +126,11 @@ public enum VisionActionLabelMapper {
         "chocolate_chip", "nut", "peanut", "chestnut"
     ]
 
+    // Keep only explicit transient phone-call objects here; static wearables/desk items
+    // (glasses, headphones, microphone, books, pens) stay in the face ROI on every frame
+    // and would otherwise permanently suppress hand-biting detection for users wearing them.
     public static let neutralPoseIdentifiers: Set<String> = [
-        "eyeglasses", "sunglasses", "spectacles", "glasses",
-        "headphones", "earphone", "headset",
-        "mobile_phone", "cellular_telephone", "telephone",
-        "book", "notebook", "pen", "pencil", "microphone"
+        "mobile_phone", "cellular_telephone", "telephone"
     ]
 
     public static func mapRawLabel(_ raw: String) -> MouthAction {
